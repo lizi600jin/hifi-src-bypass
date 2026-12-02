@@ -3,8 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>HiFi SRC Bypass · 全机型 USB 直通与硬件调谐台</title>
+<title data-i18n-title="web.l5000">HiFi SRC Bypass · 全机型 USB 直通与硬件调谐台</title>
+<link rel="icon" type="image/jpeg" href="icon.jpg">
 <link rel="stylesheet" href="style.css">
+<script src="motion.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -17,11 +19,14 @@
         <span class="mono-tag">AUDIO POLICY &amp; SMART PA ENGINE</span>
       </div>
       <h1>HiFi SRC Bypass</h1>
-      <p class="sub">全机型 · USB 小尾巴 / 有线耳机 高解析直通 · 零重采样调谐台</p>
+      <p class="sub"><span data-i18n="web.l5001">全机型 · USB 小尾巴 / 有线耳机 高解析直通 · 零重采样调谐台</span></p>
     </div>
     <div class="hero-badges">
-      <span id="badgeApplied" class="badge">读取中…</span>
+      <span id="badgeApplied" class="badge"><span data-i18n="web.l5002">读取中…</span></span>
       <span id="badgeVersion" class="badge ghost">v—</span>
+      <!-- One language at a time. The button label shows the language you will
+           GET, not the one you are in, which is what people reach for. -->
+      <button type="button" id="btnLang" class="badge lang-btn" title="Switch language / 切换语言">EN</button>
     </div>
   </header>
 
@@ -33,7 +38,7 @@
     <div class="card-head">
       <div class="sec-title">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h3l3-7 4 14 3-7h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <h2>核心链路看板</h2>
+        <h2><span data-i18n="web.l5003">核心链路看板</span></h2>
       </div>
       <span class="sec-tag mono">LIVE TELEMETRY</span>
     </div>
@@ -41,19 +46,19 @@
     <!-- Primary Hero 4-Grid (Key Acoustic Metrics) -->
     <div class="grid hero-grid">
       <div class="stat focal">
-        <span class="k">补丁挂载状态</span>
+        <span class="k"><span data-i18n="web.l5004">补丁挂载状态</span></span>
         <span class="v" id="stApplied">—</span>
       </div>
       <div class="stat focal">
-        <span class="k">全局混音采样率</span>
+        <span class="k"><span data-i18n="web.l5005">全局混音采样率</span></span>
         <span class="v tabular" id="stMixer">—</span>
       </div>
       <div class="stat focal">
-        <span class="k">HiFi 直通上限</span>
+        <span class="k"><span data-i18n="web.l5006">HiFi 直通上限</span></span>
         <span class="v tabular" id="stMax">—</span>
       </div>
       <div class="stat focal">
-        <span class="k">直通位深上限</span>
+        <span class="k"><span data-i18n="web.l5007">直通位深上限</span></span>
         <span class="v tabular" id="stBits">—</span>
       </div>
     </div>
@@ -61,19 +66,19 @@
     <!-- Secondary Detailed System Telemetry -->
     <details class="sub-telemetry" open>
       <summary class="sub-telemetry-toggle">
-        <span>完整声学路由与系统参数</span>
+        <span><span data-i18n="web.l5008">完整声学路由与系统参数</span></span>
         <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </summary>
       <div class="grid sub-grid">
-        <div class="stat"><span class="k">HiFi 通道率</span><span class="v tabular" id="stHifi">—</span></div>
-        <div class="stat"><span class="k">扬声器采样率</span><span class="v tabular" id="stSpk">—</span></div>
-        <div class="stat"><span class="k">扬声器位深</span><span class="v tabular" id="stSpkBits">—</span></div>
-        <div class="stat"><span class="k">DSP 位宽强制</span><span class="v tabular" id="stSpkDsp">—</span></div>
-        <div class="stat"><span class="k">音频服务</span><span class="v mono" id="stAudio">—</span></div>
-        <div class="stat"><span class="k">机型 / SDK</span><span class="v mono" id="stDevice">—</span></div>
-        <div class="stat"><span class="k">生效文件</span><span class="v tabular" id="stFiles">—</span></div>
-        <div class="stat"><span class="k">HAL 库上限</span><span class="v tabular" id="stHal">—</span></div>
-        <div class="stat wide"><span class="k">生效文件清单</span><span class="v mono" id="stTarget">—</span></div>
+        <div class="stat"><span class="k"><span data-i18n="web.l5009">HiFi 通道率</span></span><span class="v tabular" id="stHifi">—</span></div>
+        <div class="stat"><span class="k"><span data-i18n="web.l5010">扬声器采样率</span></span><span class="v tabular" id="stSpk">—</span></div>
+        <div class="stat"><span class="k"><span data-i18n="web.l5011">扬声器位深</span></span><span class="v tabular" id="stSpkBits">—</span></div>
+        <div class="stat"><span class="k"><span data-i18n="web.l5012">DSP 位宽强制</span></span><span class="v tabular" id="stSpkDsp">—</span></div>
+        <div class="stat"><span class="k"><span data-i18n="web.l5013">音频服务</span></span><span class="v mono" id="stAudio">—</span></div>
+        <div class="stat"><span class="k"><span data-i18n="web.l5014">机型 / SDK</span></span><span class="v mono" id="stDevice">—</span></div>
+        <div class="stat"><span class="k"><span data-i18n="web.l5015">生效文件</span></span><span class="v tabular" id="stFiles">—</span></div>
+        <div class="stat"><span class="k"><span data-i18n="web.l5016">HAL 库上限</span></span><span class="v tabular" id="stHal">—</span></div>
+        <div class="stat wide"><span class="k"><span data-i18n="web.l5017">生效文件清单</span></span><span class="v mono" id="stTarget">—</span></div>
       </div>
     </details>
   </section>
@@ -83,15 +88,15 @@
     <div class="card-head">
       <div class="sec-title">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="4" width="10" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 16v4m4-4v4M9 4V2m6 2V2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        <h2>USB 解码器（小尾巴）</h2>
+        <h2><span data-i18n="web.l5018">USB 解码器（小尾巴）</span></h2>
       </div>
       <button id="btnDac" class="btn small ghost">
         <svg class="ic-btn" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        重新检测
+        <span data-i18n="web.l5019">重新检测</span>
       </button>
     </div>
     <div id="dacBox" class="dac">
-      <p class="muted">未检测到 USB 音频设备。插上小尾巴后点击「重新检测」。</p>
+      <p class="muted"><span data-i18n="web.l5020">未检测到 USB 音频设备。插上小尾巴后点击「重新检测」。</span></p>
     </div>
   </section>
 
@@ -100,21 +105,21 @@
     <div class="card-head">
       <div class="sec-title">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <h2>一键预设</h2>
+        <h2><span data-i18n="web.l5021">一键预设</span></h2>
       </div>
       <span class="sec-tag mono">QUICK SCENE</span>
     </div>
     <div class="pills preset" id="pillPreset">
-      <button class="pill preset-auto" data-p="auto">自动识别<em>读取小尾巴上限并自动配置（推荐）</em></button>
-      <button class="pill" data-p="96k">96 kHz 高清臻音<em>高清臻音</em></button>
-      <button class="pill" data-p="384k">384 kHz 满血<em>CX31993 + MAX97220</em></button>
-      <button class="pill" data-p="192k">192 kHz 超清母带<em>Master · 母带级 24bit/192k</em></button>
-      <button class="pill" data-p="44k">44.1 kHz 全局对齐<em>曲库以 44.1k 为主</em></button>
-      <button class="pill" data-p="192mix">192 kHz 全局混音<em>混音器拉高 · 整数倍升采样</em></button>
-      <button class="pill" data-p="384mix">384 kHz 全局混音<em>拉满 · 高端机型</em></button>
+      <button class="pill preset-auto" data-p="auto"><span data-i18n="web.l5022">自动识别</span><em><span data-i18n="web.l5023">读取小尾巴上限并自动配置（推荐）</span></em></button>
+      <button class="pill" data-p="96k"><span data-i18n="web.l5024">96 kHz 高清臻音</span><em><span data-i18n="web.l5025">高清臻音</span></em></button>
+      <button class="pill" data-p="384k"><span data-i18n="web.l5026">384 kHz 满血</span><em>CX31993 + MAX97220</em></button>
+      <button class="pill" data-p="192k"><span data-i18n="web.l5027">192 kHz 超清母带</span><em><span data-i18n="web.l5028">Master · 母带级 24bit/192k</span></em></button>
+      <button class="pill" data-p="44k"><span data-i18n="web.l5029">44.1 kHz 全局对齐</span><em><span data-i18n="web.l5030">曲库以 44.1k 为主</span></em></button>
+      <button class="pill" data-p="192mix"><span data-i18n="web.l5031">192 kHz 全局混音</span><em><span data-i18n="web.l5032">混音器拉高 · 整数倍升采样</span></em></button>
+      <button class="pill" data-p="384mix"><span data-i18n="web.l5033">384 kHz 全局混音</span><em><span data-i18n="web.l5034">拉满 · 高端机型</span></em></button>
     </div>
-    <p class="hint">点一下即完成「设置 + 应用 + 重启音频服务」，不用逐个调下面的参数。<br>
-    <strong>「自动识别」</strong>会读小尾巴对内上报的最高采样率与位深，自动挑一个不超过它、且本模块支持的档位 —— 换耳机/换小尾巴后点一下就行。</p>
+    <p class="hint"><span data-i18n="web.l5035">点一下即可，设置、应用、重启音频服务一次做完，不用逐项调。</span><br>
+    <span data-i18n="web.l5036">不确定选哪个就用</span><strong><span data-i18n="web.l5037">自动识别</span></strong><span data-i18n="web.l5038">：它会读小尾巴上报的上限，挑一个不越界又最高的档位。换了耳机或小尾巴，再点一次就好。</span></p>
   </section>
 
   <!-- ==================== ZONE 1: CORE DIRECT SETTINGS ==================== -->
@@ -122,65 +127,65 @@
     <div class="card-head">
       <div class="sec-title">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="4" y1="10" x2="4" y2="3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="12" y1="21" x2="12" y2="12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="12" y1="8" x2="12" y2="3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="20" y1="21" x2="20" y2="16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="20" y1="12" x2="20" y2="3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="4" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="10" r="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="20" cy="14" r="2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-        <h2>核心直通设置（USB / 有线）</h2>
+        <h2><span data-i18n="web.l5039">核心直通设置（USB / 有线）</span></h2>
       </div>
       <span class="sec-tag mono">SRC BYPASS</span>
     </div>
 
     <div class="field">
       <div class="field-hd">
-        <label>全局混音采样率</label>
+        <label><span data-i18n="web.l5040">全局混音采样率</span></label>
         <span class="field-badge">AudioFlinger Mixer</span>
       </div>
-      <p class="hint">系统<strong>混音器工作频率</strong>：与音源一致时 AudioFlinger 不再重采样，让<strong>所有 App</strong>免于 SRC。<br>
-      <strong>怎么选</strong>：按曲库多数采样率 —— 44.1k 选 <strong>44.1 kHz（推荐）</strong>，48k 为主保持 48 kHz（原厂）；192 / 384 kHz 属升采样试听（<strong>实验</strong>）。</p>
+      <p class="hint"><span data-i18n="web.l5041">系统</span><strong><span data-i18n="web.l5042">混音器工作频率</span></strong><span data-i18n="web.l5043">：与音源一致时 AudioFlinger 不再重采样，让</span><strong><span data-i18n="web.l5044">所有 App</span></strong><span data-i18n="web.l5045">免于 SRC。</span><br>
+      <strong><span data-i18n="web.l5046">怎么选</span></strong><span data-i18n="web.l5047">：按曲库多数采样率 —— 44.1k 选</span> <strong><span data-i18n="web.l5048">44.1 kHz（推荐）</span></strong><span data-i18n="web.l5049">，48k 为主保持 48 kHz（原厂）；192 / 384 kHz 属升采样试听（</span><strong><span data-i18n="web.l5050">实验</span></strong>）。</p>
       <div class="pills" id="pillMixer">
-        <button class="pill" data-v="44100">44.1 kHz<em>44.1k 曲库免 SRC（推荐）</em></button>
-        <button class="pill" data-v="48000">48 kHz<em>原厂默认</em></button>
-        <button class="pill" data-v="192000">192 kHz<em>高倍升采样</em></button>
-        <button class="pill" data-v="384000">384 kHz<em>拉满 · 高端机型</em></button>
+        <button class="pill" data-v="44100">44.1 kHz<em><span data-i18n="web.l5051">44.1k 曲库免 SRC（推荐）</span></em></button>
+        <button class="pill" data-v="48000">48 kHz<em><span data-i18n="web.l5052">原厂默认</span></em></button>
+        <button class="pill" data-v="192000">192 kHz<em><span data-i18n="web.l5053">高倍升采样</span></em></button>
+        <button class="pill" data-v="384000">384 kHz<em><span data-i18n="web.l5054">拉满 · 高端机型</span></em></button>
       </div>
       <details class="tech-note">
-        <summary>展开超越原厂原理与场景操作建议</summary>
-        <p class="hint">换档<strong>把整个混音端口重写成你选的频率</strong>（框架取列表最大值，只加一项没用）；免 SRC 的前提是<strong>混音率 = 音源率</strong>。改完点「应用并生效」立即生效。<br>
-        <strong>超越原厂</strong>：原厂混音器只有 <strong>48k 一个工作率</strong>，44.1k 曲库每一帧都要过 SRC —— 把混音率钉到 <strong>44.1 kHz</strong>，全部 App 的音乐回放链路<strong>零重采样</strong>，这是本模块最大的一处超越。<br>
-        <strong>操作</strong>：以听音乐为主选 44.1k（点「应用并生效」即时切换，<strong>无需重启</strong>）；常看视频的日子切回 48k（视频等 48k 内容走 147:160 非整数重采样会变差）。切换后可在「深度校验 [3]」看到运行时上限已变成你钉的值。</p>
+        <summary><span data-i18n="web.l5055">展开超越原厂原理与场景操作建议</span></summary>
+        <p class="hint"><span data-i18n="web.l5056">换档</span><strong><span data-i18n="web.l5057">把整个混音端口重写成你选的频率</span></strong><span data-i18n="web.l5058">（框架取列表最大值，只加一项没用）；免 SRC 的前提是</span><strong><span data-i18n="web.l5059">混音率 = 音源率</span></strong><span data-i18n="web.l5060">。改完点「应用并生效」立即生效。</span><br>
+        <strong><span data-i18n="web.l5061">超越原厂</span></strong><span data-i18n="web.l5062">：原厂混音器只有</span> <strong><span data-i18n="web.l5063">48k 一个工作率</span></strong><span data-i18n="web.l5064">，44.1k 曲库每一帧都要过 SRC —— 把混音率钉到</span> <strong>44.1 kHz</strong><span data-i18n="web.l5065">，全部 App 的音乐回放链路</span><strong><span data-i18n="web.l5066">零重采样</span></strong><span data-i18n="web.l5067">，这是本模块最大的一处超越。</span><br>
+        <strong><span data-i18n="web.l5068">操作</span></strong><span data-i18n="web.l5069">：以听音乐为主选 44.1k（点「应用并生效」即时切换，</span><strong><span data-i18n="web.l5070">无需重启</span></strong><span data-i18n="web.l5071">）；常看视频的日子切回 48k（视频等 48k 内容走 147:160 非整数重采样会变差）。切换后可在「深度校验 [3]」看到运行时上限已变成你钉的值。</span></p>
       </details>
     </div>
 
     <div class="field">
       <div class="field-hd">
-        <label>HiFi 直通上限</label>
+        <label><span data-i18n="web.l5072">HiFi 直通上限</span></label>
         <span class="field-badge">DIRECT Ceiling</span>
       </div>
-      <p class="hint">USB / 有线 <strong>DIRECT 直通通道</strong>允许的最高采样率，够高才能让独占输出的音源不被压到低率。<br>
-      <strong>怎么选</strong>：按小尾巴<strong>上报的真实上限</strong>选（上面「USB 解码器」一格可见）—— 384 kHz 是 CX31993 一类芯片的上限；只到 96 kHz 的选 <strong>96 kHz</strong>，别盲目拉满。</p>
+      <p class="hint"><span data-i18n="web.l5073">USB / 有线</span> <strong><span data-i18n="web.l5074">DIRECT 直通通道</span></strong><span data-i18n="web.l5075">允许的最高采样率，够高才能让独占输出的音源不被压到低率。</span><br>
+      <strong><span data-i18n="web.l5076">怎么选</span></strong><span data-i18n="web.l5077">：按小尾巴</span><strong><span data-i18n="web.l5078">上报的真实上限</span></strong><span data-i18n="web.l5079">选（上面「USB 解码器」一格可见）—— 384 kHz 是 CX31993 一类芯片的上限；只到 96 kHz 的选</span> <strong>96 kHz</strong><span data-i18n="web.l5080">，别盲目拉满。</span></p>
       <div class="pills rates" id="pillMax"></div>
     </div>
 
     <div class="field">
       <div class="field-hd">
-        <label>HiFi 通道率（USB 实际通路）</label>
+        <label><span data-i18n="web.l5081">HiFi 通道率（USB 实际通路）</span></label>
         <span class="field-badge">hifi_playback</span>
       </div>
-      <p class="hint">插上小尾巴后 USB 音频<strong>不走混音器</strong>，走厂商 HiFi 端口（如 <code>hifi_playback</code>）。<br>
-      <strong>怎么选</strong>：钉在<strong>你正在听的音源采样率</strong>上，该率即<strong>零重采样直出</strong> —— 网易云「超清母带」/ QQ 音乐「臻品音质」多为 <strong>192 kHz（推荐）</strong>，96k 母带选 96 kHz。</p>
+      <p class="hint"><span data-i18n="web.l5082">插上小尾巴后 USB 音频</span><strong><span data-i18n="web.l5083">不走混音器</span></strong><span data-i18n="web.l5084">，走厂商 HiFi 端口（如</span> <code>hifi_playback</code>）。<br>
+      <strong><span data-i18n="web.l5085">怎么选</span></strong><span data-i18n="web.l5086">：钉在</span><strong><span data-i18n="web.l5087">你正在听的音源采样率</span></strong><span data-i18n="web.l5088">上，该率即</span><strong><span data-i18n="web.l5089">零重采样直出</span></strong> <span data-i18n="web.l5090">—— 网易云「超清母带」/ QQ 音乐「臻品音质」多为</span> <strong><span data-i18n="web.l5091">192 kHz（推荐）</span></strong><span data-i18n="web.l5092">，96k 母带选 96 kHz。</span></p>
       <div class="pills" id="pillHifi"></div>
       <details class="tech-note">
-        <summary>展开 HiFi 通道直出原理与校验方法</summary>
-        <p class="hint">其余率只会上采样、不丢内容，<strong>永远不要往下选</strong>（有损下采样）；<code>auto</code>＝原厂行为。<br>
-        <strong>超越原厂</strong>：原厂 HiFi 端口<strong>永远跟着 DAC 最大能力走</strong>，任何音源都被拉到最高率重采样 —— 把它钉到<strong>你曲库的采样率</strong>，该率内容<strong>免重采样直出</strong>（192k 母带 / 臻品音质即真无损全链路）。<br>
-        <strong>操作</strong>：听 192k 母带选 <strong>192 kHz</strong>，96k 母带选 96 kHz；曲库以 44.1k 为主则钉 <strong>44.1 kHz</strong>（母带内容走 4 倍整数升采样，无损折算）。播放时在「深度校验 5b」看到 <code>hifi_playback + 192000 + PCM_32_BIT</code> 即为达成；拿不准选 <code>auto</code>（＝原厂，不会更差）。</p>
+        <summary><span data-i18n="web.l5093">展开 HiFi 通道直出原理与校验方法</span></summary>
+        <p class="hint"><span data-i18n="web.l5094">其余率只会上采样、不丢内容，</span><strong><span data-i18n="web.l5095">永远不要往下选</span></strong><span data-i18n="web.l5096">（有损下采样）；</span><code>auto</code><span data-i18n="web.l5097">＝原厂行为。</span><br>
+        <strong><span data-i18n="web.l5098">超越原厂</span></strong><span data-i18n="web.l5099">：原厂 HiFi 端口</span><strong><span data-i18n="web.l5100">永远跟着 DAC 最大能力走</span></strong><span data-i18n="web.l5101">，任何音源都被拉到最高率重采样 —— 把它钉到</span><strong><span data-i18n="web.l5102">你曲库的采样率</span></strong><span data-i18n="web.l5103">，该率内容</span><strong><span data-i18n="web.l5104">免重采样直出</span></strong><span data-i18n="web.l5105">（192k 母带 / 臻品音质即真无损全链路）。</span><br>
+        <strong><span data-i18n="web.l5106">操作</span></strong><span data-i18n="web.l5107">：听 192k 母带选</span> <strong>192 kHz</strong><span data-i18n="web.l5108">，96k 母带选 96 kHz；曲库以 44.1k 为主则钉</span> <strong>44.1 kHz</strong><span data-i18n="web.l5109">（母带内容走 4 倍整数升采样，无损折算）。播放时在「深度校验 5b」看到</span> <code>hifi_playback + 192000 + PCM_32_BIT</code> <span data-i18n="web.l5110">即为达成；拿不准选</span> <code>auto</code><span data-i18n="web.l5111">（＝原厂，不会更差）。</span></p>
       </details>
     </div>
 
     <div class="field">
       <div class="field-hd">
-        <label>直通位深上限</label>
+        <label><span data-i18n="web.l5112">直通位深上限</span></label>
         <span class="field-badge">Bit Depth</span>
       </div>
-      <p class="hint">USB / 有线输出端口的<strong>位深上限</strong>：原厂常只给 16bit，补齐到 24 / 32bit 后 Hi-Res 音源才不被截位（16bit 始终保留）。<br>
-      <strong>怎么选</strong>：解码器能收 24bit 就选 <strong>24-bit（推荐）</strong>，确定支持 32bit 才选 32-bit；<strong>16-bit</strong>＝最保守基线（<strong>实验</strong>）。选高于解码器能力可能<strong>无声</strong>。</p>
+      <p class="hint"><span data-i18n="web.l5113">USB / 有线输出端口的</span><strong><span data-i18n="web.l5114">位深上限</span></strong><span data-i18n="web.l5115">：原厂常只给 16bit，补齐到 24 / 32bit 后 Hi-Res 音源才不被截位（16bit 始终保留）。</span><br>
+      <strong><span data-i18n="web.l5116">怎么选</span></strong><span data-i18n="web.l5117">：解码器能收 24bit 就选</span> <strong><span data-i18n="web.l5118">24-bit（推荐）</span></strong><span data-i18n="web.l5119">，确定支持 32bit 才选 32-bit；</span><strong>16-bit</strong><span data-i18n="web.l5120">＝最保守基线（</span><strong><span data-i18n="web.l5121">实验</span></strong><span data-i18n="web.l5122">）。选高于解码器能力可能</span><strong><span data-i18n="web.l5123">无声</span></strong>。</p>
       <div class="pills" id="pillBits"></div>
     </div>
   </section>
@@ -190,7 +195,7 @@
     <div class="card-head">
       <div class="sec-title">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="14" r="4" fill="none" stroke="currentColor" stroke-width="2"/><line x1="12" y1="6" x2="12.01" y2="6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        <h2>扬声器与 Smart PA 硬件功放专区</h2>
+        <h2><span data-i18n="web.l5124">扬声器与 Smart PA 硬件功放专区</span></h2>
       </div>
       <span class="sec-tag mono">SPEAKER &amp; AMP</span>
     </div>
@@ -198,51 +203,51 @@
     <!-- Speaker Quick Optimization Bar -->
     <div class="field spk-quick-field">
       <div class="field-hd">
-        <label>扬声器一键优化</label>
-        <span class="field-badge ok-tint">44.1k + 24bit 免 SRC</span>
+        <label><span data-i18n="web.l5125">扬声器一键优化</span></label>
+        <span class="field-badge ok-tint"><span data-i18n="web.l5126">44.1k + 24bit 免 SRC</span></span>
       </div>
-      <p class="hint">一键把扬声器 / 听筒设成「<strong>44.1 kHz + 24bit</strong>」免 SRC 组合：回放不再被系统重采样、位深同时补齐（<strong>推荐</strong>）。常外放看视频请改用「还原 auto」。</p>
+      <p class="hint"><span data-i18n="web.l5127">一键把扬声器 / 听筒设成「</span><strong>44.1 kHz + 24bit</strong><span data-i18n="web.l5128">」免 SRC 组合：回放不再被系统重采样、位深同时补齐（</span><strong><span data-i18n="web.l5129">推荐</span></strong><span data-i18n="web.l5130">）。常外放看视频请改用「还原 auto」。</span></p>
       <div class="pills">
-        <button class="pill" id="btnSpkLoud">响度增强 Turbo<em>升压满载 · 数字前级补偿</em></button>
-        <button class="pill" id="btnSpkFlat">一键优化 (44.1k / 24bit)<em>44.1k 曲库 · 推荐</em></button>
-        <button class="pill" id="btnSpkAuto">还原 auto (16bit)<em>回到原厂</em></button>
+        <button class="pill" id="btnSpkLoud"><span data-i18n="web.l5131">响度增强 Turbo</span><em><span data-i18n="web.l5132">升压满载 · 数字前级补偿</span></em></button>
+        <button class="pill" id="btnSpkFlat"><span data-i18n="web.l5133">一键优化 (44.1k / 24bit)</span><em><span data-i18n="web.l5134">44.1k 曲库 · 推荐</span></em></button>
+        <button class="pill" id="btnSpkAuto"><span data-i18n="web.l5135">还原 auto (16bit)</span><em><span data-i18n="web.l5136">回到原厂</span></em></button>
       </div>
     </div>
 
     <div class="field">
       <div class="field-hd">
-        <label>扬声器采样率档位</label>
+        <label><span data-i18n="web.l5137">扬声器采样率档位</span></label>
         <span class="field-badge">Speaker Rate</span>
       </div>
-      <p class="hint">手机<strong>扬声器 / 听筒</strong>端口的采样率：44.1k 曲库选 <strong>44.1 kHz（推荐）</strong>，其他情况保留 <strong>auto</strong>＝原厂；不要往下选（有损下采样）。</p>
+      <p class="hint"><span data-i18n="web.l5138">手机</span><strong><span data-i18n="web.l5139">扬声器 / 听筒</span></strong><span data-i18n="web.l5140">端口的采样率：44.1k 曲库选</span> <strong><span data-i18n="web.l5141">44.1 kHz（推荐）</span></strong><span data-i18n="web.l5142">，其他情况保留</span> <strong>auto</strong><span data-i18n="web.l5143">＝原厂；不要往下选（有损下采样）。</span></p>
       <div class="pills" id="pillSpk"></div>
       <details class="tech-note">
-        <summary>展开外放免 SRC 与蓝牙同端口说明</summary>
-        <p class="hint"><strong>超越原厂</strong>：原厂扬声器端口常<strong>锁死 48 kHz</strong>，44.1k 音乐外放必被重采样 —— 钉到 <strong>44.1 kHz</strong> 后外放同样零重采样，与混音率组成全链路免 SRC。<br>
-        <strong>操作</strong>：外放听音乐钉 44.1k，在「深度校验 ⑤」看到「扬声器档位生效 ✅」即达成；外放看视频为主则保留 <code>auto</code>。蓝牙音箱 / 车机走同一端口，SBC / AAC 设备听感变差先回 <code>auto</code> 验证。</p>
+        <summary><span data-i18n="web.l5144">展开外放免 SRC 与蓝牙同端口说明</span></summary>
+        <p class="hint"><strong><span data-i18n="web.l5145">超越原厂</span></strong><span data-i18n="web.l5146">：原厂扬声器端口常</span><strong><span data-i18n="web.l5147">锁死 48 kHz</span></strong><span data-i18n="web.l5148">，44.1k 音乐外放必被重采样 —— 钉到</span> <strong>44.1 kHz</strong> <span data-i18n="web.l5149">后外放同样零重采样，与混音率组成全链路免 SRC。</span><br>
+        <strong><span data-i18n="web.l5150">操作</span></strong><span data-i18n="web.l5151">：外放听音乐钉 44.1k，在「深度校验 ⑤」看到「扬声器档位生效 ✅」即达成；外放看视频为主则保留</span> <code>auto</code><span data-i18n="web.l5152">。蓝牙音箱 / 车机走同一端口，SBC / AAC 设备听感变差先回</span> <code>auto</code> <span data-i18n="web.l5153">验证。</span></p>
       </details>
     </div>
 
     <div class="field">
       <div class="field-hd">
-        <label>扬声器位深上限</label>
+        <label><span data-i18n="web.l5154">扬声器位深上限</span></label>
         <span class="field-badge">Speaker Bits</span>
       </div>
-      <p class="hint">内置 DAC 多有 24bit 能力，原厂策略却常只声明 16bit，补到 <strong>24-bit（推荐）</strong> 可减少播放截位损耗。确定硬件支持 32bit 才选 32-bit；选高于硬件能力可能扬声器<strong>无声</strong>。</p>
+      <p class="hint"><span data-i18n="web.l5155">内置 DAC 多有 24bit 能力，原厂策略却常只声明 16bit，补到</span> <strong><span data-i18n="web.l5156">24-bit（推荐）</span></strong> <span data-i18n="web.l5157">可减少播放截位损耗。确定硬件支持 32bit 才选 32-bit；选高于硬件能力可能扬声器</span><strong><span data-i18n="web.l5158">无声</span></strong>。</p>
       <div class="pills" id="pillSpkBits"></div>
     </div>
 
     <div class="field">
       <div class="field-hd">
-        <label>DSP 位宽强制</label>
+        <label><span data-i18n="web.l5159">DSP 位宽强制</span></label>
         <span class="field-badge">QTI ADSP ASM</span>
       </div>
-      <p class="hint">把高通 QTI 的 ADSP <strong>ASM 流强制到指定位宽</strong>（注入属性 <code>persist.vendor.audio_hal.dsp_bit_width_enforce_mode</code>）。推荐 <strong>24-bit</strong>；<strong>16（关）</strong>＝原厂行为，出问题第一个回退到它。</p>
+      <p class="hint"><span data-i18n="web.l5160">把高通 QTI 的 ADSP</span> <strong><span data-i18n="web.l5161">ASM 流强制到指定位宽</span></strong><span data-i18n="web.l5162">（注入属性</span> <code>persist.vendor.audio_hal.dsp_bit_width_enforce_mode</code><span data-i18n="web.l5163">）。推荐</span> <strong>24-bit</strong>；<strong><span data-i18n="web.l5164">16（关）</span></strong><span data-i18n="web.l5165">＝原厂行为，出问题第一个回退到它。</span><span data-i18n="web.u025">（注意：若使用蓝牙 LE Audio / LC3 耳机玩游戏出现变大声或音质下降，请保持 16 关；荣耀等机型尤为建议保持关闭。）</span></p>
       <div class="pills" id="pillSpkDsp"></div>
       <details class="tech-note">
-        <summary>展开 ADSP 位宽注入与音效排障顺序</summary>
-        <p class="hint"><strong>超越原厂</strong>：原厂从不注入该属性，ADSP 混音链路按默认位宽<strong>中间截位</strong> —— 强制到 <strong>24-bit</strong> 后扬声器链路以更高位宽工作。<br>
-        <strong>操作</strong>：先在系统设置<strong>关闭杜比 / 空间音频等厂商音效</strong>（排除 DSP 叠加干扰），再选 24-bit 点「应用并生效」，重启音频服务后在「深度校验 ⑥」看到「已注入」且 live 属性 = 24 即达成。若叠加厂商音效反而变差，顺序回退「关音效 → DSP 回 16 → 位深回 16」。</p>
+        <summary><span data-i18n="web.l5166">展开 ADSP 位宽注入与音效排障顺序</span></summary>
+        <p class="hint"><strong><span data-i18n="web.l5167">超越原厂</span></strong><span data-i18n="web.l5168">：原厂从不注入该属性，ADSP 混音链路按默认位宽</span><strong><span data-i18n="web.l5169">中间截位</span></strong> <span data-i18n="web.l5170">—— 强制到</span> <strong>24-bit</strong> <span data-i18n="web.l5171">后扬声器链路以更高位宽工作。</span><br>
+        <strong><span data-i18n="web.l5172">操作</span></strong><span data-i18n="web.l5173">：先在系统设置</span><strong><span data-i18n="web.l5174">关闭杜比 / 空间音频等厂商音效</span></strong><span data-i18n="web.l5175">（排除 DSP 叠加干扰），再选 24-bit 点「应用并生效」，重启音频服务后在「深度校验 ⑥」看到「已注入」且 live 属性 = 24 即达成。若叠加厂商音效反而变差，顺序回退「关音效 → DSP 回 16 → 位深回 16」。</span></p>
       </details>
     </div>
 
@@ -251,13 +256,13 @@
       <div class="pa-header">
         <div>
           <span class="pa-tag">HARDWARE GAIN STAGE · TFA9874 / WSA</span>
-          <label>Smart PA 功放硬件增益调谐</label>
+          <label><span data-i18n="web.l5176">Smart PA 功放硬件增益调谐</span></label>
         </div>
         <span class="pa-readout mono tabular" id="paMeterReadout">0 dB · SAFE</span>
       </div>
 
       <!-- Stepped Acoustic VU / Level Meter (0 to +6 dB) -->
-      <div class="pa-meter" id="paMeter" aria-label="Smart PA 功率阶梯电平表">
+      <div class="pa-meter" id="paMeter" aria-label="Smart PA 功率阶梯电平表" data-i18n-aria-label="web.l5308">
         <div class="pa-seg safe active" data-lv="0"><span>0dB</span><i></i></div>
         <div class="pa-seg low" data-lv="1"><span>+1</span><i></i></div>
         <div class="pa-seg low" data-lv="2"><span>+2</span><i></i></div>
@@ -269,11 +274,11 @@
 
       <!-- Acoustic Anti-Overload Warning Callout -->
       <div class="pa-warning-box">
-        <p class="hint"><strong class="pa-alert">⚠️ 声学防过载警示：本档位直接提升功放芯片输出功率。</strong>超振膜极限会导致<strong>不可逆硬件损伤</strong>（破膜/烧音圈/永久失真）。<br>
-        · <strong>安全守则</strong>：保持<strong>出厂 0</strong> 最安全；确需增强请从 <strong>+1dB 起步、每档试听满 24h</strong>；听到<strong>破音/闷响/忽大忽小</strong>立即点下方「安全复位 0dB」。</p>
+        <p class="hint"><strong class="pa-alert"><span data-i18n="web.l5177">⚠️ 声学防过载警示：本档位直接提升功放芯片输出功率。</span></strong><span data-i18n="web.l5178">超振膜极限会导致</span><strong><span data-i18n="web.l5179">不可逆硬件损伤</span></strong><span data-i18n="web.l5180">（破膜/烧音圈/永久失真）。</span><br>
+        · <strong><span data-i18n="web.l5181">安全守则</span></strong><span data-i18n="web.l5182">：保持</span><strong><span data-i18n="web.l5183">出厂 0</span></strong> <span data-i18n="web.l5184">最安全；确需增强请从</span> <strong><span data-i18n="web.l5185">+1dB 起步、每档试听满 24h</span></strong><span data-i18n="web.l5186">；听到</span><strong><span data-i18n="web.l5187">破音/闷响/忽大忽小</span></strong><span data-i18n="web.l5188">立即点下方「安全复位 0dB」。</span></p>
         <details class="tech-note pa-note">
-          <summary>为什么 +6dB 不等于更好听？（防负优化说明）</summary>
-          <p class="hint">响度每提升 +3dB 驱动功率翻倍，谐波失真与削峰（Clipping）同步剧增，多数机型超过 +3dB 听感收益转负；boost 建议保持<strong>满档 2</strong>（出厂基准），降档仅省电不保真。</p>
+          <summary><span data-i18n="web.l5189">为什么 +6dB 不等于更好听？（防负优化说明）</span></summary>
+          <p class="hint"><span data-i18n="web.l5190">响度每提升 +3dB 驱动功率翻倍，谐波失真与削峰（Clipping）同步剧增，多数机型超过 +3dB 听感收益转负；boost 建议保持</span><strong><span data-i18n="web.l5191">满档 2</span></strong><span data-i18n="web.l5192">（出厂基准），降档仅省电不保真。</span></p>
         </details>
       </div>
 
@@ -282,32 +287,68 @@
 
       <!-- Intuitive A/B Audition Compare & Instant 0dB Safe Reset -->
       <div class="pa-quick-bar">
-        <button type="button" class="btn small pa-ab-btn" id="btnPaAB" title="在出厂 0dB 与您选定的增益档之间快速切换对比听感">
+        <button type="button" class="btn small pa-ab-btn" id="btnPaAB" title="在出厂 0dB 与您选定的增益档之间快速切换对比听感" data-i18n-title="web.l5309">
           <svg class="ic-btn" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <span id="paAbLabel">A/B 试听对比 (0dB ⇄ +1dB)</span>
+          <span id="paAbLabel"><span data-i18n="web.l5193">A/B 试听对比 (0dB ⇄ +1dB)</span></span>
         </button>
-        <button type="button" class="btn small pa-safe-btn" id="btnPaSafeReset" title="无需二次确认，立即将功放恢复至出厂 0dB 安全功率">
+        <button type="button" class="btn small pa-safe-btn" id="btnPaSafeReset" title="无需二次确认，立即将功放恢复至出厂 0dB 安全功率" data-i18n-title="web.l5310">
           <svg class="ic-btn" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          一键安全复位 0dB
+          <span data-i18n="web.l5194">一键安全复位 0dB</span>
         </button>
       </div>
 
       <p class="hint pa-state-line mono" id="paState">—</p>
+
+      <!-- REAL LOUDNESS (dB) -- a separate lever from the PA power tier above.
+           The tier only moves electrical power; on every device measured so far
+           that did NOT change the acoustic output.  This row exposes the path
+           that actually does, and names which one the device has. -->
+      <div class="db-zone">
+        <div class="db-head">
+          <strong><span data-i18n="web.l5195">真实音量（分贝）</span></strong>
+          <span class="db-path mono" id="dbPath"><span data-i18n="web.l5196">检测中…</span></span>
+        </div>
+        <p class="hint db-state mono" id="dbState">—</p>
+        <div class="pa-quick-bar">
+          <button type="button" class="btn small" id="btnDbToggle" title="启用 / 关闭真实音量提升" data-i18n-title="web.l5311">
+            <span id="dbToggleLabel"><span data-i18n="web.l5197">启用</span></span>
+          </button>
+          <button type="button" class="btn small" id="btnDbAB" title="在「启用」与「原厂」之间盲听对比" data-i18n-title="web.l5312">
+            <span data-i18n="web.l5198">A/B 对比</span>
+          </button>
+          <button type="button" class="btn small" id="btnDbReset" title="两侧全部回到原厂" data-i18n-title="web.l5313">
+            <span data-i18n="web.l5199">回原厂</span>
+          </button>
+        </div>
+        <details class="tech-note">
+          <summary><span data-i18n="web.l5200">为什么「提高 PA 功率」听不出变化，而这一栏能？</span></summary>
+          <p class="hint">
+            <span data-i18n="web.l5201">PA 增益档改的是功放自身的增益寄存器。实测：TFA9874 的出厂</span> <code>G_DEFAULT</code> <span data-i18n="web.l5202">在固件里就等于满载档，
+            推 +6dB 与原厂差不到 0.5dB；MTK 的</span> <code>HW Gain</code> / <code>ADDA_DL</code> <span data-i18n="web.l5203">根本不在扬声器通路上
+            （I2S3 直连 PA）。所以「功率变大、声音没变」不是错觉。</span>
+          </p>
+          <p class="hint">
+            <span data-i18n="web.l5204">真正能抬响度的只有两种，按机型自动选：</span><br>
+            · <strong><span data-i18n="web.l5205">ACF 固件基准</span></strong><span data-i18n="web.l5206">（Awinic AW882xx 系列）——改一个字节，需重启；</span><br>
+            · <strong><span data-i18n="web.l5207">数字域 inputGain</span></strong><span data-i18n="web.l5208">（MTK / RT5512 系列）——音频效果链，热生效、可逆。</span>
+          </p>
+        </details>
+      </div>
     </div>
 
     <div class="field row">
       <div>
-        <label>应用后自动重启音频服务</label>
-        <p class="hint">开启＝点「应用并生效」后自动重启音频服务，<strong>改动立即生效</strong>（当前播放短暂中断）；关闭＝等下次重启手机生效（<strong>更稳妥</strong>）。</p>
+        <label><span data-i18n="web.l5209">应用后自动重启音频服务</span></label>
+        <p class="hint"><span data-i18n="web.l5210">开启＝点「应用并生效」后自动重启音频服务，</span><strong><span data-i18n="web.l5211">改动立即生效</span></strong><span data-i18n="web.l5212">（当前播放短暂中断）；关闭＝等下次重启手机生效（</span><strong><span data-i18n="web.l5213">更稳妥</span></strong>）。</p>
       </div>
       <button id="btnRestart" class="switch" role="switch" aria-checked="false"><i></i></button>
     </div>
   </section>
 
   <!-- ==================== STICKY ERGONOMIC ACTION DOCK ==================== -->
-  <section class="actions" aria-label="核心操作栏">
-    <button id="btnApply" class="btn primary">应用并生效</button>
-    <button id="btnReset" class="btn solid-danger">一键还原</button>
+  <section class="actions" aria-label="核心操作栏" data-i18n-aria-label="web.l5314">
+    <button id="btnApply" class="btn primary"><span data-i18n="web.l5214">应用并生效</span></button>
+    <button id="btnReset" class="btn solid-danger"><span data-i18n="web.l5215">一键还原</span></button>
   </section>
 
   <!-- ==================== CUSTOM BACKGROUND STUDIO ==================== -->
@@ -315,33 +356,33 @@
     <div class="card-head">
       <div class="sec-title">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.5" cy="8.5" r="1.5" fill="currentColor"/><path d="M21 15l-5-5L5 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <h2>玻璃拟态与背景画布</h2>
+        <h2><span data-i18n="web.l5216">玻璃拟态与背景画布</span></h2>
       </div>
-      <button id="btnBgOff" class="btn small ghost">关闭背景</button>
+      <button id="btnBgOff" class="btn small ghost"><span data-i18n="web.l5217">关闭背景</span></button>
     </div>
     <div class="pills" id="pillBg"></div>
     <div class="field">
-      <label>面板不透明度 <span id="bgOpacityVal" class="mono tabular">50%</span></label>
+      <label><span data-i18n="web.l5218">面板不透明度</span> <span id="bgOpacityVal" class="mono tabular">50%</span></label>
       <input type="range" id="bgOpacity" min="0" max="100" step="5" value="50">
-      <p class="hint">背景开启时，卡片与档位面板底色的不透明度：0%＝面板全透明（背景最透出），100%＝面板完全不透明。文字始终保持不透明以保证可读。</p>
+      <p class="hint"><span data-i18n="web.l5219">背景开启时，卡片与档位面板底色的不透明度：0%＝面板全透明（背景最透出），100%＝面板完全不透明。文字始终保持不透明以保证可读。</span></p>
     </div>
-    <p class="hint">点预设切换背景；长按无效，点「编辑」改名或自定义。自定义槽：先选图 → 裁切 → 保存。</p>
+    <p class="hint"><span data-i18n="web.l5220">点预设切换背景；长按无效，点「编辑」改名或自定义。自定义槽：先选图 → 裁切 → 保存。</span></p>
     <div class="field" id="bgEditor" hidden>
-      <label>裁切与缩放</label>
-      <p class="hint">框内即最终背景效果：单指拖动 / 双指缩放图片，框外变暗的部分不会被保存。</p>
+      <label><span data-i18n="web.l5221">裁切与缩放</span></label>
+      <p class="hint"><span data-i18n="web.l5222">框内即最终背景效果：单指拖动 / 双指缩放图片，框外变暗的部分不会被保存。</span></p>
       <div class="pills" id="bgRatio"></div>
       <canvas id="bgCanvas" style="width:100%;touch-action:none;"></canvas>
       <div class="pills">
-        <input id="bgName" class="bg-name" type="text" maxlength="24" placeholder="当前槽名">
-        <button class="pill" id="btnBgRename">重命名<em>命名当前选中槽</em></button>
+        <input id="bgName" class="bg-name" type="text" maxlength="24" placeholder="当前槽名" data-i18n-placeholder="web.l5315">
+        <button class="pill" id="btnBgRename"><span data-i18n="web.l5223">重命名</span><em><span data-i18n="web.l5224">命名当前选中槽</span></em></button>
       </div>
       <div class="pills">
         <input type="file" id="bgFile" accept="image/*" hidden>
-        <button class="pill" id="btnBgPick">选图<em>从手机相册选</em></button>
-        <button class="pill" id="btnBgSave">保存此区域<em>只导出框内像素</em></button>
-        <button class="pill" id="btnBgClear">清空槽<em>恢复内置图</em></button>
+        <button class="pill" id="btnBgPick"><span data-i18n="web.l5225">选图</span><em><span data-i18n="web.l5226">从手机相册选</span></em></button>
+        <button class="pill" id="btnBgSave"><span data-i18n="web.l5227">保存此区域</span><em><span data-i18n="web.l5228">只导出框内像素</span></em></button>
+        <button class="pill" id="btnBgClear"><span data-i18n="web.l5229">清空槽</span><em><span data-i18n="web.l5230">恢复内置图</span></em></button>
       </div>
-      <p class="hint">双指 / 滚轮缩放，单指拖动定位；图片最小缩放到恰好铺满裁切框，不会出现空洞；无损保存（PNG，JPEG 原图保持 JPEG 高质量 0.92）；仅超存储预算时才提示缩放，缩放发生时会明确告知尺寸，重选图可避免。</p>
+      <p class="hint"><span data-i18n="web.l5231">双指 / 滚轮缩放，单指拖动定位；图片最小缩放到恰好铺满裁切框，不会出现空洞；无损保存（PNG，JPEG 原图保持 JPEG 高质量 0.92）；仅超存储预算时才提示缩放，缩放发生时会明确告知尺寸，重选图可避免。</span></p>
     </div>
     <p class="hint" id="bgState">—</p>
   </section>
@@ -351,11 +392,11 @@
     <div class="card-head">
       <div class="sec-title">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 17 10 11 4 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="19" x2="20" y2="19" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        <h2>运行日志</h2>
+        <h2><span data-i18n="web.l5232">运行日志</span></h2>
       </div>
       <div class="card-tools">
-        <button type="button" class="btn small ghost btn-copy" data-copy="logBox">复制</button>
-        <button id="btnRefresh" class="btn small ghost">刷新</button>
+        <button type="button" class="btn small ghost btn-copy" data-copy="logBox"><span data-i18n="web.l5233">复制</span></button>
+        <button id="btnRefresh" class="btn small ghost"><span data-i18n="web.l5234">刷新</span></button>
       </div>
     </div>
     <div class="term-wrap">
@@ -367,44 +408,54 @@
     <div class="card-head">
       <div class="sec-title">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 8v4m0 4h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        <h2>自检（排障用）</h2>
+        <h2><span data-i18n="web.l5235">自检（排障用）</span></h2>
       </div>
       <div class="card-tools">
-        <button type="button" class="btn small ghost btn-copy" data-copy="diagBox">复制</button>
-        <button id="btnDiag" class="btn small ghost">重新自检</button>
+        <button type="button" class="btn small ghost btn-copy" data-copy="diagBox"><span data-i18n="web.l5236">复制</span></button>
+        <button id="btnDiag" class="btn small ghost"><span data-i18n="web.l5237">重新自检</span></button>
       </div>
     </div>
     <div class="term-wrap">
       <pre id="diagBox" class="log">—</pre>
     </div>
-    <p class="hint">状态读不出来时，把这里的内容复制或截图发出来即可定位问题：它显示 WebUI 找到了哪个 root 桥接、用的是哪一种调用形式、解析到的模块目录，以及最后一条命令的原始返回（errno / stdout / stderr）。</p>
+    <p class="hint"><span data-i18n="web.l5238">状态读不出来时，把这里的内容复制或截图发出来即可定位问题：它显示 WebUI 找到了哪个 root 桥接、用的是哪一种调用形式、解析到的模块目录，以及最后一条命令的原始返回（errno / stdout / stderr）。</span></p>
   </section>
 
   <section class="card">
     <div class="card-head">
       <div class="sec-title">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <h2>深度校验（四层证据）</h2>
+        <h2><span data-i18n="web.l5239">深度校验</span></h2>
       </div>
       <div class="card-tools">
-        <button type="button" class="btn small ghost btn-fold" data-fold="doctorBox" title="折叠或展开各层证据分段">分段折叠</button>
-        <button type="button" class="btn small ghost btn-copy" data-copy="doctorBox">复制</button>
-        <button id="btnDoctor" class="btn small primary-ghost">开始校验</button>
+        <button type="button" class="btn small ghost btn-fold" data-fold="doctorBox" title="展开或收起各段" data-i18n-title="web.l5316"><span data-i18n="web.l5240">分段折叠</span></button>
+        <button type="button" class="btn small ghost btn-copy" data-copy="doctorBox"><span data-i18n="web.l5241">复制</span></button>
+        <button id="btnDoctor" class="btn small primary-ghost"><span data-i18n="web.l5242">开始校验</span></button>
       </div>
     </div>
+    <nav id="doctorBoxNav" class="doc-nav" aria-label="校验章节快速定位" data-i18n-aria-label="web.l5317" hidden></nav>
     <div class="term-wrap">
       <pre id="doctorBox" class="log tall">—</pre>
     </div>
-    <p class="hint"><strong>档位设了却不生效？先跑这里。</strong>它一次 <code>hifi doctor</code>（只跑 <code>[1]–[7]</code>），把「到底有没有真正生效」拆成四层证据：<br>
-    <strong>A 配置层</strong> 生效文件里端口的上限与位深 → <strong>B 系统层</strong> audioserver 读到的内容 →
-    <strong>C 能力层</strong> 解码器<em>声明</em>支持什么（<strong>不代表在跑</strong>）→
-    <strong>D 链路层</strong> 此刻真正协商出的 <code>rate</code> / <code>format</code> 与占用进程。</p>
+    <p class="hint"><strong><span data-i18n="web.l5243">设了档位却没变化？从这里找原因。</span></strong><br>
+    <span data-i18n="web.u026">点按任意分区标题可折叠或展开详细说明；顶部「核心结论」直接告诉你模块是否生效。</span></p>
+
+    <ol class="chain">
+      <li><b><span data-i18n="web.l5245">配置层</span></b><span><span data-i18n="web.l5246">模块把上限写进去了吗</span></span></li>
+      <li><b><span data-i18n="web.l5247">系统层</span></b><span><span data-i18n="web.l5248">音频服务读到了吗</span></span></li>
+      <li><b><span data-i18n="web.l5249">能力层</span></b><span><span data-i18n="web.l5250">解码器说它支持到多少</span></span></li>
+      <li><b><span data-i18n="web.l5251">链路层</span></b><span><span data-i18n="web.l5252">此刻真的在跑什么</span></span></li>
+    </ol>
+
+    <p class="hint hint-tight"><span data-i18n="web.l5253">前一层过了才看下一层。如果</span><strong><span data-i18n="web.l5254">配置层</span></strong><span data-i18n="web.l5255">就没过，后面几层不用管 —— 先去点「应用并生效」。</span></p>
+
     <details class="tech-note">
-      <summary>展开 D 层 closed 三种状态判定说明</summary>
-      <p class="hint">· <strong>D1</strong> 找到 0 个 pcm 目录 = 本机内核没导出这棵树（<em>不是模块没生效，改检测也没用，以 5b/5c 为准</em>）；<br>
-      · <strong>D2</strong> 有目录但全 closed = 检测时暂停了，或播放器正用自带 USB 驱动独占；<br>
-      · <strong>D3</strong> 有打开的流 = 出明细。<br>
-      5c 段会直接点名网易云 / QQ音乐 / 海贝此刻走的是<strong>直通</strong>、<strong>混音路径</strong>还是<strong>没走音频栈</strong>。末尾 <code>[7]</code> 就是<strong>当前实际输出状态速览</strong>，一屏可见。</p>
+      <summary><span data-i18n="web.l5256">链路层显示「没有打开的流」是什么意思</span></summary>
+      <p class="hint"><span data-i18n="web.l5257">三种情况，都不代表模块坏了：</span><br>
+      <span data-i18n="web.l5258">· 这台机器的内核没暴露</span> <code>/proc/asound</code> <span data-i18n="web.l5259">—— 改用「系统层」和「能力层」判断；</span><br>
+      <span data-i18n="web.l5260">· 检测那一刻音乐是暂停的 —— 播着歌再点一次；</span><br>
+      <span data-i18n="web.l5261">· 播放器用自己的 USB 驱动独占着（海贝、UAPP 这类）—— 这时 DAC 直连，模块不参与。</span><br>
+      <span data-i18n="web.l5262">「结论」一段会直接说清此刻走的是</span><strong><span data-i18n="web.l5263">直通</span></strong>、<strong><span data-i18n="web.l5264">混音</span></strong><span data-i18n="web.l5265">，还是</span><strong><span data-i18n="web.l5266">没走音频栈</span></strong>。</p>
     </details>
   </section>
 
@@ -412,49 +463,49 @@
     <div class="card-head">
       <div class="sec-title">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="14 2 14 8 20 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <h2>机型适配校验</h2>
+        <h2><span data-i18n="web.l5267">机型适配校验</span></h2>
       </div>
       <div class="card-tools">
-        <button type="button" class="btn small ghost btn-fold" data-fold="adaptBox" title="折叠或展开适配段落">分段折叠</button>
-        <button type="button" class="btn small ghost btn-copy" data-copy="adaptBox">复制</button>
-        <button id="btnAdapt" class="btn small ghost">采集适配信息</button>
+        <button type="button" class="btn small ghost btn-fold" data-fold="adaptBox" title="折叠或展开适配段落" data-i18n-title="web.l5318"><span data-i18n="web.l5268">分段折叠</span></button>
+        <button type="button" class="btn small ghost btn-copy" data-copy="adaptBox"><span data-i18n="web.l5269">复制</span></button>
+        <button id="btnAdapt" class="btn small ghost"><span data-i18n="web.l5270">采集适配信息</span></button>
       </div>
     </div>
     <div class="term-wrap">
       <pre id="adaptBox" class="log tall">—</pre>
     </div>
-    <p class="hint"><strong>这一块解决什么：</strong>当你换了机型、或刷入后<strong>完全无效</strong>时，需要把「本机的病历」发给维护者。跑的是 <code>hifi adapt</code>，只做检测、不改任何东西，回答三件事：<br>
-    <strong>① 策略文件清单与跳过原因</strong> → <strong>② 策略基线来源</strong> → <strong>③ 音频输出真实路径与声卡号</strong>。</p>
+    <p class="hint"><span data-i18n="web.l5271">换了机型、或者刷完</span><strong><span data-i18n="web.l5272">完全没反应</span></strong><span data-i18n="web.l5273">时用它。只读取、不改动任何东西，然后给出三样东西，方便发给维护者定位：</span><br>
+    <span data-i18n="web.l5274">哪些策略文件被用上、哪些被跳过及原因；补丁以什么为基线；声音实际的输出路径和声卡号。</span></p>
   </section>
 
   <!-- ==================== SAFETY & ARCHITECTURE NOTES ==================== -->
   <section class="card danger-zone">
     <div class="card-head">
-      <h2>一键还原说明</h2>
-      <span class="badge ghost">无损 · 可逆</span>
+      <h2><span data-i18n="web.l5275">一键还原说明</span></h2>
+      <span class="badge ghost"><span data-i18n="web.l5276">无损 · 可逆</span></span>
     </div>
     <ul>
-      <li><strong>点「一键还原」</strong>＝立刻卸载绑定挂载，回到原厂音频策略，并重启音频服务。当前播放会中断，属正常现象。</li>
-      <li>还原是<strong>无损</strong>的：模块从不写入系统分区，原厂音频策略 XML 始终原封不动，只是上面盖了一层临时文件。</li>
-      <li>还原后模块仍然装着但处于停用状态，<strong>你设过的参数会保留</strong>，再点一次「应用并生效」就回到原来的配置。</li>
-      <li>想彻底清除：在 KernelSU / Magisk / APatch 里卸载本模块。卸载脚本会自动卸载挂载、清理 <code>/data/adb/hifi_src_bypass</code> 的全部残留并还原原厂策略。</li>
+      <li><span data-i18n="web.l5277">一点就卸掉挂载、回到原厂策略，并重启音频服务。音乐断一下，正常。</span></li>
+      <li><span data-i18n="web.l5278">还原是无损的。模块从不写系统分区，原厂 XML 一个字节没动过，只是上面盖了一层临时文件。</span></li>
+      <li><span data-i18n="web.l5279">还原后模块还在、只是停用，</span><strong><span data-i18n="web.l5280">参数都留着</span></strong><span data-i18n="web.l5281">。再点「应用并生效」就回到原来的设置。</span></li>
+      <li><span data-i18n="web.l5282">要彻底清掉，在 KernelSU / Magisk / APatch 里卸载本模块，脚本会自己收拾</span> <code>/data/adb/hifi_src_bypass</code> <span data-i18n="web.l5283">下的残留。</span></li>
     </ul>
   </section>
 
   <section class="card notes">
-    <h2>原理与边界</h2>
+    <h2><span data-i18n="web.l5284">原理与边界</span></h2>
     <ul>
-      <li>只替换本机<strong>原厂音频策略 XML</strong>（如 <code>/odm/etc/audio/...</code> 或 <code>/vendor/etc/...</code>），用 systemless 绑定挂载，<strong>不写入任何分区</strong>，卸载即恢复。</li>
-      <li>以<strong>本机原厂配置文件</strong>为唯一基线重建，只改采样率与位深，不增删任何混音端口 / 设备端口 / 路由；麦克风、蓝牙、扬声器、空间音频、硬件 FLAC 解码全部保持原样。</li>
-      <li>本模块把 USB / 有线的 DIRECT 直通端口上限提到你选的档位，并补齐 16 / 24 / 32-bit 三种位深 —— 网易云音乐的<strong>「独占 USB 输出」</strong>、Apple Music、QQ 音乐 Hi-Res、海贝、UAPP 等走的都是这条 DIRECT 通道。</li>
-      <li><strong>位深通常才是真瓶颈，不是采样率</strong>：原厂 USB 端口的采样率往往本就够用，却<strong>只给 16bit</strong>。所以本模块对只到 96k 的设备的收益就是「补上 24bit」。位深上限按解码器实际能力选，选高了会无声。</li>
-      <li><strong>「全局 384 kHz」在 Android 上不存在</strong>：系统混音路径必然有固定工作频率。本模块提供的是两条正交的能力 —— ① App 主动申请的独占/DIRECT 直通可达高采样率；② 把全局混音率对齐曲库以消除所有 App 的重采样。</li>
-      <li>硬件 FLAC / APE 硬解通道（<code>compress_offload_out</code>）按原厂保留，未做提升：这些解码器本身有频率上限，强行提高会导致无声。</li>
-      <li>若出现无声：点「一键还原」，或卸载模块后重启。</li>
+      <li><span data-i18n="web.l5285">只替换本机</span><strong><span data-i18n="web.l5286">原厂音频策略 XML</span></strong><span data-i18n="web.l5287">（如</span> <code>/odm/etc/audio/...</code> <span data-i18n="web.l5288">或</span> <code>/vendor/etc/...</code><span data-i18n="web.l5289">），用 systemless 绑定挂载，</span><strong><span data-i18n="web.l5290">不写入任何分区</span></strong><span data-i18n="web.l5291">，卸载即恢复。</span></li>
+      <li><span data-i18n="web.l5292">以</span><strong><span data-i18n="web.l5293">本机原厂配置文件</span></strong><span data-i18n="web.l5294">为唯一基线重建，只改采样率与位深，不增删任何混音端口 / 设备端口 / 路由；麦克风、蓝牙、扬声器、空间音频、硬件 FLAC 解码全部保持原样。</span></li>
+      <li><span data-i18n="web.l5295">本模块把 USB / 有线的 DIRECT 直通端口上限提到你选的档位，并补齐 16 / 24 / 32-bit 三种位深 —— 网易云音乐的</span><strong><span data-i18n="web.l5296">「独占 USB 输出」</span></strong><span data-i18n="web.l5297">、Apple Music、QQ 音乐 Hi-Res、海贝、UAPP 等走的都是这条 DIRECT 通道。</span></li>
+      <li><strong><span data-i18n="web.l5298">位深通常才是真瓶颈，不是采样率</span></strong><span data-i18n="web.l5299">：原厂 USB 端口的采样率往往本就够用，却</span><strong><span data-i18n="web.l5300">只给 16bit</span></strong><span data-i18n="web.l5301">。所以本模块对只到 96k 的设备的收益就是「补上 24bit」。位深上限按解码器实际能力选，选高了会无声。</span></li>
+      <li><strong><span data-i18n="web.l5302">「全局 384 kHz」在 Android 上不存在</span></strong><span data-i18n="web.l5303">：系统混音路径必然有固定工作频率。本模块提供的是两条正交的能力 —— ① App 主动申请的独占/DIRECT 直通可达高采样率；② 把全局混音率对齐曲库以消除所有 App 的重采样。</span></li>
+      <li><span data-i18n="web.l5304">硬件 FLAC / APE 硬解通道（</span><code>compress_offload_out</code><span data-i18n="web.l5305">）按原厂保留，未做提升：这些解码器本身有频率上限，强行提高会导致无声。</span></li>
+      <li><span data-i18n="web.l5306">若出现无声：点「一键还原」，或卸载模块后重启。</span></li>
     </ul>
   </section>
 
-  <footer class="foot">立子 · 全机型通用版 · <span id="footVersion">v—</span></footer>
+  <footer class="foot"><span data-i18n="web.l5307">立子 · 全机型通用版 ·</span> <span id="footVersion">v—</span></footer>
 </div>
 
 <script src="app.js"></script>

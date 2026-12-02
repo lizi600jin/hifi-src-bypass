@@ -36,9 +36,96 @@
     '/data/adb/modules_update/' + MOD_ID
   ];
 
+  /* ---------------------------------------------------------------- i18n
+     One language on screen at a time, switched by a button. The Chinese text
+     stays in the HTML as the fallback, so a missing key or a failed load
+     degrades to Chinese instead of to blank space. Strings arrive from the
+     module's own catalog file, the same one the shell side uses, which is why
+     there is no second copy of the text in the page.
+
+     Lookup is a plain object built once; switching languages only re-applies
+     the DOM pass, it does not reload the page or re-run the bridge
+     negotiation. */
+  var I18N = { lang: 'zh', table: {}, fallback: {} };
+
+  /* Built-in Chinese fallback for critical offline / no-root-bridge messages,
+     so even before catalogs load (or when no root bridge exists to read them)
+     the page never leaks raw `web.lXXXX` keys to the user. */
+  var OFFLINE_ZH = {
+    'web.l5514': '未连接',
+    'web.l5515': '读取失败：',
+    'web.u007': '当前环境没有 KernelSU / APatch 的 Root 桥接。请用终端执行：',
+    'web.u016': '连接与生效总览',
+    'web.u017': 'Root 桥接与模块路径详情',
+    'web.u018': '最近一次命令原始返回（排障用）',
+    'web.u019': '✅ Root 权限已连接，模块运行正常',
+    'web.u020': '⚠️ 已连接 Root，但模块当前未生效（请点击「应用并生效」）',
+    'web.u021': '❌ 未连接到 Root 桥接，请通过 KernelSU / APatch 打开 WebUI',
+    'web.u022': '当前参数：混音 %1 · 直通上限 %2 · 位深 %3bit',
+    'web.u023': '点击展开查看桥接名称、调用方式与模块目录',
+    'web.u024': '点击展开查看最近执行的命令与返回值'
+  };
+
+  /** Look up a key with substitution. Mirrors t() in lib/i18n.sh. */
+  function T(key, a1, a2, a3, a4, a5) {
+    var txt = I18N.table[key];
+    if (txt == null || txt === '') txt = I18N.fallback[key];
+    if (txt == null || txt === '') txt = OFFLINE_ZH[key];
+    if (txt == null || txt === '') return key;
+    if (a1 === undefined) return txt;
+    var args = [a1, a2, a3, a4, a5];
+    return txt.replace(/%([1-5])/g, function (m, d) {
+      var v = args[Number(d) - 1];
+      return v === undefined ? m : String(v);
+    });
+  }
+
+  /** Parse a `<key>\t<text>` catalog into an object. */
+  function parseCatalog(raw) {
+    var out = {};
+    var lines = String(raw || '').split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      var ln = lines[i];
+      if (!ln || ln.charAt(0) === '#') continue;
+      var tab = ln.indexOf('\t');
+      if (tab < 0) continue;
+      var v = ln.slice(tab + 1);
+      /* \n is stored escaped so a catalog stays one line per key */
+      out[ln.slice(0, tab)] = v.replace(/\\\\n/g, '\n');
+    }
+    return out;
+  }
+
+  /** Replace every data-i18n node with the current language. */
+  function applyStaticI18n() {
+    var nodes = document.querySelectorAll('[data-i18n]');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var txt = T(el.getAttribute('data-i18n'));
+      if (txt && el.textContent !== txt) el.textContent = txt;
+    }
+    var attrs = ['title', 'placeholder', 'aria-label', 'alt'];
+    for (var a = 0; a < attrs.length; a++) {
+      var name = attrs[a];
+      var marked = document.querySelectorAll('[data-i18n-' + name + ']');
+      for (var j = 0; j < marked.length; j++) {
+        var v = T(marked[j].getAttribute('data-i18n-' + name));
+        if (v) marked[j].setAttribute(name, v);
+      }
+    }
+    var ttl = document.querySelector('title[data-i18n-title]');
+    if (ttl) document.title = T(ttl.getAttribute('data-i18n-title'));
+  }
+
   /* how long to wait for a callback before declaring a call form dead */
   var PROBE_GRACE = 1500;    /* negotiation - a working form answers at once  */
   var CMD_GRACE = 120000;    /* real command - apply/restore restart audio    */
+  /* Two-phase apply.  The bridge promise does not resolve until the shell
+     command exits, so a synchronous `apply` froze the page for the whole
+     mount+restart chain (measured 5s of fixed sleeps alone).  The submit now
+     returns immediately and a poller watches the on-device verdict file. */
+  var BG_POLL_MS = 400;        /* verdict poll interval                       */
+  var BG_MAX_MS  = 180000;     /* hard ceiling: stop polling, never spin on    */
 
   /* the ceilings bin/hifi accepts.  192 kHz is deliberately first-class:
      it is the universal 96 kHz compatibility step. */
@@ -52,12 +139,14 @@
 
   /* global mixer work rate.  AudioPolicyManager picks the MAXIMUM of a mixed
      output's rate list, so the module rewrites the mixer mixPort to hold this
-     rate ALONE -- that is why these are the only choices offered. */
+     rate ALONE -- that is why these are the only choices offered.
+     Labels store i18n keys (resolved at render time, never at script load time,
+     so language switching repaints every pill cleanly). */
   var MIXERS = [
-    [44100, '44.1 kHz', '44.1k 曲库免 SRC（推荐）'],
-    [48000, '48 kHz', '原厂默认'],
-    [192000, '192 kHz', '高倍升采样'],
-    [384000, '384 kHz', '拉满 · 高端机型']
+    [44100, '44.1 kHz', 'web.l5319'],
+    [48000, '48 kHz', 'web.l5320'],
+    [192000, '192 kHz', 'web.l5321'],
+    [384000, '384 kHz', 'web.l5322']
   ];
 
   /* The vendor HiFi port ("hifi_playback") is the one USB audio ACTUALLY plays
@@ -67,54 +156,54 @@
      played back with no resampling; everything else is resampled UP (lossless band-limited
      interpolation), never DOWN (which would discard the ultrasonic band). */
   var HIFIS = [
-    ['auto', 'auto', '原厂动态：跟随小尾巴最大率（全部上采样）'],
-    [44100, '44.1 kHz', '44.1k 曲库'],
-    [48000, '48 kHz', '48k 曲库'],
-    [96000, '96 kHz', '96k 母带'],
-    [176400, '176.4 kHz', '176.4k'],
-    [192000, '192 kHz', '超清母带 / 臻品音质（推荐）'],
-    [352800, '352.8 kHz', '352.8k'],
-    [384000, '384 kHz', '384k 母带 · 高端机型']
+    ['auto', 'auto', 'web.l5323'],
+    [44100, '44.1 kHz', 'web.l5324'],
+    [48000, '48 kHz', 'web.l5325'],
+    [96000, '96 kHz', 'web.l5326'],
+    [176400, '176.4 kHz', null, '176.4k'],
+    [192000, '192 kHz', 'web.l5327'],
+    [352800, '352.8 kHz', null, '352.8k'],
+    [384000, '384 kHz', 'web.l5328']
   ];
 
   var PRESETS = {
     /* 自动识别：不预设任何参数，交给设备端读小尾巴上报的能力后自己决定 */
-    'auto': { auto: true, label: '自动识别' },
-    '384k': { mixer: 48000, max: 384000, bits: 32, label: '384 kHz 满血' },
-    '192k': { mixer: 48000, max: 192000, bits: 24, label: '192 kHz 超清母带' },
-    '96k':  { mixer: 48000, max: 96000,  bits: 24, label: '96 kHz 高清臻音' },
-    '44k':  { mixer: 44100, max: 384000, bits: 32, label: '44.1 kHz 全局对齐' },
-    '192mix': { mixer: 192000, max: 384000, bits: 32, label: '192 kHz 全局混音' },
-    '384mix': { mixer: 384000, max: 384000, bits: 32, label: '384 kHz 全局混音' }
+    'auto': { auto: true, labelKey: 'web.l5329' },
+    '384k': { mixer: 48000, max: 384000, bits: 32, labelKey: 'web.l5330' },
+    '192k': { mixer: 48000, max: 192000, bits: 24, labelKey: 'web.l5331' },
+    '96k':  { mixer: 48000, max: 96000,  bits: 24, labelKey: 'web.l5332' },
+    '44k':  { mixer: 44100, max: 384000, bits: 32, labelKey: 'web.l5333' },
+    '192mix': { mixer: 192000, max: 384000, bits: 32, labelKey: 'web.l5334' },
+    '384mix': { mixer: 384000, max: 384000, bits: 32, labelKey: 'web.l5335' }
   };
 
   /* bit-depth ceiling.  16-bit is always kept as the baseline, so these are
      ceilings, not exclusive choices: 24 => 16+24, 32 => 16+24+32. */
   var BITS = [
-    [16, '16-bit', '只保留 16bit'],
-    [24, '24-bit', '16 + 24bit'],
-    [32, '32-bit', '16 + 24 + 32bit，最宽松（默认）']
+    [16, '16-bit', 'web.l5336'],
+    [24, '24-bit', null, '16 + 24bit'],
+    [32, '32-bit', 'web.l5337']
   ];
 
   /* 扬声器/听筒端口采样率档位。auto = 原厂不动；数字 = 钉死为该值。
      独立于全局混音率：混音器归 MIXERS 管，扬声器归这里管。 */
   var SPK_RATES = [
-    ['auto', 'auto', '原厂行为（推荐）'],
-    [44100, '44.1 kHz', '44.1k 曲库免 SRC'],
-    [48000, '48 kHz', '48k 曲库免 SRC'],
-    [96000, '96 kHz', '96k 母带'],
-    [192000, '192 kHz', '192k 母带'],
-    [384000, '384 kHz', '拉满 · 高端机型']
+    ['auto', 'auto', 'web.l5338'],
+    [44100, '44.1 kHz', 'web.l5339'],
+    [48000, '48 kHz', 'web.l5340'],
+    [96000, '96 kHz', 'web.l5341'],
+    [192000, '192 kHz', 'web.l5342'],
+    [384000, '384 kHz', 'web.l5343']
   ];
   var SPK_DSP = [
-    [16, '16（关）', '不注入 enforce 属性（原厂 ADSP 位宽）'],
-    [24, '24-bit', '强制 ADSP 24bit（apply 注入 / restore 清除）'],
-    [32, '32-bit', '强制 ADSP 32bit（apply 注入 / restore 清除）']
+    [16, null, 'web.l5345', 'web.l5344'],
+    [24, '24-bit', 'web.l5346'],
+    [32, '32-bit', 'web.l5347']
   ];
   var SPK_BITS = [
-    [16, '16-bit', '保持原厂（默认）'],
-    [24, '24-bit', '16 + 24bit'],
-    [32, '32-bit', '16 + 24 + 32bit']
+    [16, '16-bit', 'web.l5348'],
+    [24, '24-bit', null, '16 + 24bit'],
+    [32, '32-bit', null, '16 + 24 + 32bit']
   ];
 
   /* Smart PA loudspeaker gain tiers (tinymix control 23 on TFA9874-class
@@ -122,7 +211,7 @@
      tiers that RAISE SPEAKER DRIVE POWER -- every click runs a two-step
      confirm on the device side as well (bin/hifi prints the warning). */
   var PA_GAINS = [
-    [0, '出厂 0（推荐）'],
+    [0, null, 'web.l5349'],
     [1, '+1dB'], [2, '+2dB'], [3, '+3dB'],
     [4, '+4dB'], [5, '+5dB'], [6, '+6dB']
   ];
@@ -137,8 +226,14 @@
     bridge: null,          /* which window object answered                   */
     form: null,            /* which call signature that object speaks        */
     last: null,            /* last raw result, for the self test             */
+    tier: 'full',          /* 'low' when the GPU/CPU probe says so (see probeTier) */
+    tierWhy: '',           /* the evidence behind that verdict, shown in diag  */
     bg: { slots: [], active: 0, opacity: 1 }
   };
+
+  /* Decide the render tier BEFORE anything paints, so the cheap path never
+     costs a reflow.  This is the very first thing that touches <html>. */
+  probeTier();
 
   /* ------------------------------------------------- background image system
    * Six slots: three builtin presets (webroot/bg/bgN.jpg, shipped assets) and
@@ -154,9 +249,9 @@
    * (1) retry as PNG, then (2) downscale once, and the user is told about
    * any scaling. */
   var BG_BUILTIN = [
-    { key: 'bg1', name: '誓死效忠水月吉米' },
-    { key: 'bg2', name: '誓死效忠水月雨' },
-    { key: 'bg3', name: '誓死效忠天使吉米' }
+    { key: 'bg1', nameKey: 'web.l5350' },
+    { key: 'bg2', nameKey: 'web.l5351' },
+    { key: 'bg3', nameKey: 'web.l5352' }
   ];
   var BG_CUSTOM = ['uc1', 'uc2', 'uc3'];
   var BG_META_KEY = 'hifi.bg.meta';
@@ -228,7 +323,7 @@
   function bgInit() {
     state.bg.slots = [];
     BG_BUILTIN.forEach(function (b) {
-      state.bg.slots.push({ name: b.name, custom: false, key: b.key });
+      state.bg.slots.push({ name: '', nameKey: b.nameKey, custom: false, key: b.key });
     });
     BG_CUSTOM.forEach(function (k) {
       state.bg.slots.push({ name: '', custom: true, key: k });
@@ -256,6 +351,14 @@
     bgRender();
   }
 
+  function bgSlotLabel(s, i) {
+    if (s.custom) {
+      var has = !!bgLoadCustom(s.key);
+      return has ? (s.name || (T("web.l5353") + (i - 2))) : (T("web.l5354") + (i - 2));
+    }
+    return s.name || (s.nameKey ? T(s.nameKey) : s.key);
+  }
+
   function bgRender() {
     var host = $('pillBg');
     if (!host) return;
@@ -264,48 +367,49 @@
     state.bg.slots.forEach(function (s, i) {
       var el = document.createElement('button');
       var has = s.custom ? !!bgLoadCustom(s.key) : true;
-      var label = s.custom ? (has ? (s.name || ('自定义 ' + (i - 2))) : '空槽 ' + (i - 2)) : s.name;
+      var label = bgSlotLabel(s, i);
       el.className = 'pill' + (state.bg.active === i ? ' sel' : '');
       el.textContent = label;
       var em = document.createElement('em');
       em.textContent = s.custom
-        ? (has ? ('自定义 · ' + Math.round(bgLoadCustom(s.key).length / 1024) + 'KB') : '点编辑上传')
-        : '内置预设';
+        ? (has ? (T("web.l5355") + Math.round(bgLoadCustom(s.key).length / 1024) + 'KB') : T("web.l5356"))
+        : T("web.l5357");
       el.appendChild(em);
       el.dataset.slot = String(i);
       host.appendChild(el);
     });
     var ed = document.createElement('button');
     ed.className = 'pill';
-    ed.textContent = '编辑';
+    ed.textContent = T("web.l5358");
     var edm = document.createElement('em');
-    edm.textContent = '命名 / 上传 / 裁切';
+    edm.textContent = T("web.l5359");
     ed.appendChild(edm);
     ed.dataset.slot = 'edit';
     host.appendChild(ed);
     var cur = state.bg.active >= 0 ? state.bg.slots[state.bg.active] : null;
+    var curLabel = cur ? bgSlotLabel(cur, state.bg.active) : '';
     var line = $('bgState');
     if (line) {
       if (!cur) {
-        line.textContent = '背景已关闭；点任意预设重新开启。';
+        line.textContent = T("web.l5360");
       } else if (!cur.custom) {
-        line.textContent = '当前：「' + cur.name + '」（内置）；点「编辑」可重命名。';
+        line.textContent = T("web.l5361") + curLabel + T("web.l5362");
       } else {
         var has = bgLoadCustom(cur.key);
         line.textContent = has
-          ? '当前：「' + (cur.name || cur.key) + '」（自定义 · ' + Math.round(has.length / 1024) + 'KB）'
-          : '当前：空槽 ' + cur.key + '；选一张图保存即可使用。';
+          ? T("web.l5363") + (cur.name || cur.key) + T("web.l5364") + Math.round(has.length / 1024) + 'KB）'
+          : T("web.l5365") + cur.key + T("web.l5366");
       }
     }
     /* keep the editor name input in sync with the selected slot */
     var inp = $('bgName');
-    if (inp && cur) inp.value = cur.name;
+    if (inp && cur) inp.value = curLabel;
     var ov = $('bgOpacityVal');
     if (ov) ov.textContent = state.bg.opacity + '%';
     var os = $('bgOpacity');
     if (os) os.value = String(state.bg.opacity);
     if (st === null && line) {
-      line.textContent += '（当前环境无 localStorage，背景设置不会被记住）';
+      line.textContent += T("web.l5367");
     }
   }
 
@@ -324,11 +428,11 @@
 
   /* ------------------------------------------------ crop editor (canvas 2D) */
   var BG_RATIOS = [
-    ['9:19.5', '9:19.5（全面屏 · 推荐）', 9 / 19.5],
-    ['9:16', '9:16（传统）', 9 / 16],
-    ['3:4', '3:4', 3 / 4],
-    ['1:1', '1:1', 1],
-    ['fit', '自适应本机', 0]                  /* 0 = measured from viewport */
+    ['9:19.5', 'web.l5368', 9 / 19.5],
+    ['9:16', 'web.l5369', 9 / 16],
+    ['3:4', null, 3 / 4, '3:4'],
+    ['1:1', null, 1, '1:1'],
+    ['fit', 'web.l5370', 0]                  /* 0 = measured from viewport */
   ];
   var BG_MAX_ZOOM = 5;
   var bgEdit = {
@@ -393,9 +497,9 @@
         bgEdit.dy = bgEdit.fy + (bgEdit.fh - img.height * bgEdit.k) / 2;
         bgCanvasDraw();
         $('bgEditor').hidden = false;
-        bgMsg('已载入 ' + img.width + '×' + img.height + '；框内即保存后的背景，拖动 / 双指调整，点「保存此区域」。');
+        bgMsg(T("web.l5371") + img.width + '×' + img.height + T("web.l5372"));
       };
-      img.onerror = function () { bgMsg('图片读取失败，请换一张试试。'); };
+      img.onerror = function () { bgMsg(T("web.l5373")); };
       img.src = reader.result;
     };
     reader.readAsDataURL(file);
@@ -458,7 +562,7 @@
     BG_RATIOS.forEach(function (r) {
       var el = document.createElement('button');
       el.className = 'pill' + (bgEdit.ratio === r[0] ? ' sel' : '');
-      el.textContent = r[1];
+      el.textContent = r[1] ? T(r[1]) : (r[3] || r[0]);
       el.dataset.ratio = r[0];
       host.appendChild(el);
     });
@@ -492,9 +596,9 @@
   }
 
   function bgSave() {
-    if (!bgEdit.img) { bgMsg('先点「选图」再保存。'); return; }
+    if (!bgEdit.img) { bgMsg(T("web.l5374")); return; }
     var slotIdx = bgPickTarget();
-    if (slotIdx < 0) { bgMsg('没有可用槽位。'); return; }
+    if (slotIdx < 0) { bgMsg(T("web.l5375")); return; }
     var slot = state.bg.slots[slotIdx];
     var data = bgExport();
     var over = data.length - BG_BUDGET;
@@ -510,34 +614,34 @@
         var h = Math.max(1, Math.round(bgEdit.fh * d2 * k));
         data = bgExportScaled(w, h);
         if (data.length > BG_BUDGET) {
-          bgMsg('保存被拒：这张图导出后约 ' + bgKb(data.length) + 'KB，超过单张 2.5MB 预算 ' +
-                bgKb(data.length - BG_BUDGET) + 'KB，即使缩到 ' + w + '×' + h +
-                ' 也放不下。请裁小一点再保存。');
+          bgMsg(T("web.l5376") + bgKb(data.length) + T("web.l5377") +
+                bgKb(data.length - BG_BUDGET) + T("web.l5378") + w + '×' + h +
+                T("web.l5379"));
           return;
         }
-        bgMsg('已缩放到 ' + w + '×' + h + ' 以适配存储（缩小 ' +
-              Math.round((1 - k) * 100) + '%）——重选图裁更小可避免缩放。');
+        bgMsg(T("web.l5380") + w + '×' + h + T("web.l5381") +
+              Math.round((1 - k) * 100) + T("web.l5382"));
       }
     }
     var st = bgStore();
-    if (!st) { bgMsg('当前环境不支持 localStorage，无法保存自定义图。'); return; }
+    if (!st) { bgMsg(T("web.l5383")); return; }
     var total = 0;
     BG_CUSTOM.forEach(function (k2) { total += (bgLoadCustom(k2) || '').length; });
     if ((bgLoadCustom(slot.key) || '').length > 0) {
-      if (!window.confirm('槽位「' + (slot.name || slot.key) + '」已有图片（3 个自定义槽共 ' +
-          bgKb(total) + 'KB，单张上限 2.5MB）。覆盖它？')) return;
+      if (!window.confirm(T("web.l5384") + (slot.name || slot.key) + T("web.l5385") +
+          bgKb(total) + T("web.l5386"))) return;
     }
     try {
       st.setItem('hifi.bg.' + slot.key, data);
     } catch (e) {
-      bgMsg('保存被拒：浏览器存储写入失败（quota）。这张图约 ' + bgKb(data.length) +
-            'KB，请裁小一点或清掉其他自定义槽再试。');
+      bgMsg(T("web.l5387") + bgKb(data.length) +
+            T("web.l5388"));
       return;
     }
-    if (!slot.name) slot.name = '自定义图 ' + (slotIdx - 2);
+    if (!slot.name) slot.name = T("web.l5389") + (slotIdx - 2);
     bgSaveMeta();
     bgRender();
-    bgMsg('已保存到「' + slot.name + '」（' + bgKb(data.length) + 'KB）。');
+    bgMsg(T("web.l5390") + slot.name + '」（' + bgKb(data.length) + 'KB）。');
   }
 
   function bgPickTarget() {
@@ -551,7 +655,7 @@
 
   function bgClear() {
     var cur = state.bg.active >= 0 ? state.bg.slots[state.bg.active] : null;
-    if (!cur || !cur.custom) { bgMsg('先在预设里选中一个自定义槽（空槽 1..3）再清空。'); return; }
+    if (!cur || !cur.custom) { bgMsg(T("web.l5391")); return; }
     var st = bgStore();
     if (st) {
       try { st.removeItem('hifi.bg.' + cur.key); } catch (e) { /* ignore */ }
@@ -559,19 +663,19 @@
     cur.name = '';
     bgSaveMeta();
     bgRender();
-    bgMsg('已清空槽 ' + cur.key + '。');
+    bgMsg(T("web.l5392") + cur.key + '。');
   }
 
   function bgRename() {
-    if (state.bg.active < 0) { bgMsg('先选中一个槽再重命名。'); return; }
+    if (state.bg.active < 0) { bgMsg(T("web.l5393")); return; }
     var slot = state.bg.slots[state.bg.active];
     var inp = $('bgName');
     var name = String(inp.value || '').trim();
-    if (!name) { bgMsg('名字不能为空。'); return; }
+    if (!name) { bgMsg(T("web.l5394")); return; }
     slot.name = name;
     bgSaveMeta();
     bgRender();
-    bgMsg('已把当前槽重命名为「' + name + '」。');
+    bgMsg(T("web.l5395") + name + '」。');
   }
 
   function bgKb(n) { return Math.round(n / 1024); }
@@ -713,6 +817,52 @@
 
   var $ = function (id) { return document.getElementById(id); };
 
+  /* ------------------------------------------------------- device tier probe
+     A phone WebView renders backdrop-filter by re-blurring the backdrop every
+     frame.  With four blurred layers that is the single most expensive thing on
+     this page, and on a low-end GPU it is the difference between 60fps and
+     visible stutter.  The visual difference when the blur is replaced by a
+     near-opaque panel is small, so the trade is worth making -- but only where
+     the hardware actually needs it.
+
+     The probe is deliberately conservative and runs ONCE, before the first
+     paint, so the downgrade never causes a reflow mid-render:
+       * hardwareConcurrency  <= 4  -- few cores imply a weak GPU on Android
+       * deviceMemory         <= 4  -- Chromium-only, ignored where absent
+       * prefers-reduced-motion     -- the user asked for less work already
+     Anything the WebView does not expose counts as "unknown", not "low": the
+     default must stay the good-looking one. */
+  function probeTier() {
+    try {
+      var cores = navigator.hardwareConcurrency;
+      var mem = navigator.deviceMemory;
+      var low = false;
+      var why = [];
+      if (typeof cores === 'number' && cores > 0 && cores <= 4) {
+        low = true; why.push('cores=' + cores);
+      }
+      if (typeof mem === 'number' && mem > 0 && mem <= 4) {
+        low = true; why.push('mem=' + mem);
+      }
+      if (window.matchMedia &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        low = true; why.push('reduced-motion');
+      }
+      if (low) {
+        document.documentElement.classList.add('low-end');
+        state.tier = 'low';
+        state.tierWhy = why.join(',');
+      } else {
+        state.tier = 'full';
+        state.tierWhy = 'cores=' + (cores || '?') + ',mem=' + (mem || '?');
+      }
+    } catch (e) {
+      /* a probe must never be able to stop the page from rendering */
+      state.tier = 'full';
+      state.tierWhy = 'probe failed';
+    }
+  }
+
   /* ------------------------------------------------------------ root bridge */
   var BRIDGES = ['ksu', 'kernelsu', 'KernelSU', 'KsuWebUI',
                  'apatch', 'APatch', 'APatchWebUI'];
@@ -819,6 +969,94 @@
 
   function q(p) { return "'" + String(p).replace(/'/g, "'\\''") + "'"; }
 
+  /* ------------------------------------------------------- language loading
+     The catalogs live in the module directory, so they are read through the
+     same root bridge as everything else. Two reads per language switch is
+     cheap; caching them means a switch does not touch the bridge at all after
+     the first load. */
+  var LANG_CACHE = {};
+
+  function loadCatalog(lang) {
+    if (LANG_CACHE[lang]) return Promise.resolve(LANG_CACHE[lang]);
+    return resolveModule().then(function (md) {
+      return sh('cat ' + q(md + '/lang/' + lang + '.cat') + ' 2>/dev/null');
+    }).then(function (r) {
+      var tbl = parseCatalog(r.stdout || '');
+      if (Object.keys(tbl).length) {
+        LANG_CACHE[lang] = tbl;
+        return tbl;
+      }
+      throw new Error('EMPTY_CATALOG');
+    })['catch'](function () {
+      if (typeof fetch === 'function') {
+        return fetch('../lang/' + lang + '.cat').then(function (res) {
+          return res.ok ? res.text() : '';
+        }).then(function (txt) {
+          var tbl = parseCatalog(txt);
+          if (Object.keys(tbl).length) LANG_CACHE[lang] = tbl;
+          return tbl;
+        })['catch'](function () { return {}; });
+      }
+      return {};
+    });
+  }
+
+  /** Switch language, re-render the static DOM, and re-run the current sources. */
+  function setLang(lang, persist) {
+    lang = (lang === 'en') ? 'en' : 'zh';
+    var other = lang === 'zh' ? 'en' : 'zh';
+    return Promise.all([loadCatalog(lang), loadCatalog(other)]).then(function (both) {
+      I18N.lang = lang;
+      I18N.table = both[0] || {};
+      /* The Chinese catalog is the last-resort fallback: if the active one is
+         missing a key the page still shows readable Chinese rather than a raw
+         key name. */
+      I18N.fallback = (lang === 'zh') ? {} : (both[1] || {});
+      try { localStorage.setItem('hifi.lang', lang); } catch (e) { /* private mode */ }
+      try { document.documentElement.lang = (lang === 'en') ? 'en' : 'zh-CN'; } catch (e) {}
+      var btn = $('btnLang');
+      if (btn) {
+        btn.textContent = other.toUpperCase();
+        btn.setAttribute('data-lang', lang);
+      }
+      applyStaticI18n();
+      /* Re-render every dynamic pane so switching languages leaves zero stale
+         strings anywhere on the page. */
+      try {
+        if (LAST_STATUS) {
+          renderStatus(LAST_STATUS);
+        } else {
+          renderPills();
+          renderBits();
+          renderSpk();
+          renderSpkBits();
+          renderSpkDsp();
+          renderPa();
+        }
+      } catch (e) {}
+      try { bgRender(); } catch (e) {}
+      try { bgRenderRatio(); } catch (e) {}
+      try { renderDb(dbState); } catch (e) {}
+      try { renderDiag(); } catch (e) {}
+      try {
+        var dbx = $('doctorBox');
+        if (dbx && dbx.dataset.raw && dbx.dataset.raw !== '—') {
+          renderTerminal(dbx, dbx.dataset.raw, true);
+        }
+      } catch (e) {}
+      if (persist) {
+        hifi('set lang ' + lang)['catch'](function () { /* a read-only FS must not break the UI */ });
+      }
+      return lang;
+    });
+  }
+
+  function initLang() {
+    var saved = null;
+    try { saved = localStorage.getItem('hifi.lang'); } catch (e) { /* ignore */ }
+    return setLang(saved || 'zh', false);
+  }
+
   /* ------------------------------------------------------------------- ui */
   function toast(msg, ms) {
     var t = document.querySelector('.toast');
@@ -862,6 +1100,215 @@
 
   /* Enhanced terminal renderer: preserves exact plain-text in el.textContent
      while wrapping lines for pure-CSS line numbers and collapsible sections */
+  /* ------------------------------------------------------------ doctor nav
+   * 深度校验一次输出 [1]..[7] 七段、几千字。以前要来回滑好几次才找到
+   * 「到底生效没有」，这里给每一段一个可点的定位条：
+   *   - 结论段永远排第一（那是绝大多数人真正想看的）
+   *   - 点一下 = 滚到该段 + 自动展开（同时收起其它段，避免又被淹没）
+   *   - 滚动时高亮当前所在段，知道自己在哪
+   */
+  function getDoctorLabels() {
+    return {
+      'verdict': { t: T('web.u008'), d: T('web.u009'), pri: 1 },
+      'path':    { t: T('web.u010'), d: T('web.u011'), pri: 2 },
+      'dac':     { t: T('web.u012'), d: T('web.u013'), pri: 3 },
+      'policy':  { t: T('web.u014'), d: T('web.u015'), pri: 4 },
+      '1':       { t: T('web.l5396'), d: T('web.l5397'), pri: 2 },
+      '1b':      { t: T('web.l5398'), d: T('web.l5399'), pri: 3 },
+      '2':       { t: T('web.l5400'), d: T('web.l5401'), pri: 4 },
+      '3':       { t: T('web.l5402'), d: T('web.l5403'), pri: 5 },
+      '4':       { t: T('web.l5404'), d: T('web.l5405'), pri: 6 },
+      '5':       { t: T('web.l5406'), d: T('web.l5407'), pri: 7 },
+      '6':       { t: T('web.l5408'), d: T('web.l5409'), pri: 8 },
+      '7':       { t: T('web.l5410'), d: T('web.l5411'), pri: 1 },
+      '8':       { t: T('web.l5412'), d: T('web.l5413'), pri: 9 },
+      '9':       { t: 'DSP', d: T('web.l5414'), pri: 10 }
+    };
+  }
+
+  /** 从段标题里抽出段号，如 "[5] 此刻真正..." -> "5" */
+  function secKeyOf(text) {
+    var m = String(text).match(/^\s*\[([0-9]+[a-z]?)\]/i);
+    return m ? m[1].toLowerCase() : null;
+  }
+
+  function buildDoctorNav(box) {
+    var nav = document.getElementById(box.id + 'Nav');
+    if (!nav) return;
+    var secs = box.querySelectorAll('.log-sec');
+    if (!secs.length) { nav.innerHTML = ''; nav.hidden = true; return; }
+    var labels = getDoctorLabels();
+
+    var items = [];
+    for (var i = 0; i < secs.length; i++) {
+      var sec = secs[i];
+      var key = sec.dataset.secKey;
+      if (!key) {
+        var hd = sec.querySelector('.log-sec-hd');
+        if (!hd) continue;
+        key = secKeyOf(hd.textContent);
+        if (!key) continue;
+        sec.dataset.secKey = key;
+      }
+      var meta = labels[key] || { t: '[' + key + ']', d: '', pri: 50 };
+      sec.dataset.secIdx = String(i);
+      items.push({ key: key, meta: meta, sec: sec });
+    }
+    if (!items.length) { nav.innerHTML = ''; nav.hidden = true; return; }
+
+    items.sort(function (a, b) { return (a.meta.pri || 50) - (b.meta.pri || 50); });
+
+    var html = [];
+    for (var j = 0; j < items.length; j++) {
+      var it = items[j];
+      var isVerdict = it.meta.pri === 1;
+      html.push('<button type="button" class="doc-chip' + (isVerdict ? ' verdict active' : '') +
+        '" data-sec="' + esc(it.key) + '" title="' + esc(it.meta.d) + '">' +
+        esc(it.meta.t) + '</button>');
+    }
+    nav.innerHTML = html.join('');
+    nav.hidden = false;
+  }
+
+  /** Format lines of a doctor detail section with status highlights */
+  function renderLinesHtml(lines) {
+    var out = [];
+    for (var i = 0; i < lines.length; i++) {
+      var l = lines[i];
+      if (/^-{20,}$/.test(l.trim())) continue;
+      var isItem = /^\s*[①②③④⑤⑥⑦⑧]/.test(l);
+      var cls = 'log-line';
+      if (isItem) cls += ' hl-item';
+      else if (/✅|已生效|已挂载|RUNNING|PCM_24|PCM_32|Active|Working/.test(l)) cls += ' hl-ok';
+      else if (/⚠|❌|失败|未生效|被拒|不支持|降采样|Downsampled|Inactive|Warning/.test(l)) cls += ' hl-warn';
+      var nl = i < lines.length - 1 ? '\n' : '';
+      out.push('<span class="' + cls + '">' + esc(l) + nl + '</span>');
+    }
+    return out.join('');
+  }
+
+  /** Build a clean collapsible accordion section */
+  function makeAccSec(key, title, subtitle, bodyHtml, collapsed, badge) {
+    var cls = 'log-sec acc-sec' + (collapsed ? ' collapsed' : '');
+    var head = '<div class="log-sec-hd acc-hd" role="button" tabindex="0">' +
+      '<div class="acc-hd-main">' +
+        '<span class="acc-title">' + (badge ? '<span class="acc-badge">' + esc(badge) + '</span>' : '') + esc(title) + '</span>' +
+        (subtitle ? '<span class="acc-sub">' + esc(subtitle) + '</span>' : '') +
+      '</div>' +
+      '<span class="acc-chev" aria-hidden="true"></span>' +
+    '</div>';
+    return '<div class="' + cls + '" data-sec-key="' + esc(key) + '">' +
+      head + '<div class="log-sec-body acc-body">' + bodyHtml + '</div></div>';
+  }
+
+  /** Group doctor [1]..[7] sections into 4 clean, user-friendly collapsible parts:
+      1. Verdict ([7] summary) -- expanded by default at the top
+      2. Live Audio Path ([5] + [6]) -- collapsed by default
+      3. DAC Capability ([4]) -- collapsed by default
+      4. Patch & System Details ([1] + [1b] + [2] + [3]) -- collapsed by default */
+  function tryRenderGroupedDoctor(el, lines) {
+    var buckets = {};
+    var cur = null;
+    for (var i = 0; i < lines.length; i++) {
+      var l = lines[i];
+      var k = secKeyOf(l);
+      if (k) {
+        cur = k;
+        if (!buckets[cur]) buckets[cur] = [];
+        buckets[cur].push(l);
+      } else if (cur) {
+        buckets[cur].push(l);
+      }
+    }
+    if (!buckets['7'] || (!buckets['1'] && !buckets['4'] && !buckets['5'])) return false;
+
+    /* Extract concise verdict block from [7] (the === ... === summary) and keep
+       any trailing troubleshooting details inside the Live Path section so the
+       top card stays crisp and easy to read in 2 seconds. */
+    var sec7 = buckets['7'] || [];
+    var verdictLines = [];
+    var extra7 = [];
+    var eqCount = 0;
+    for (var s = 0; s < sec7.length; s++) {
+      var ln = sec7[s];
+      if (/^={10,}$/.test(ln.trim())) { eqCount++; continue; }
+      if (eqCount === 1) {
+        verdictLines.push(ln);
+      } else if (eqCount >= 2) {
+        extra7.push(ln);
+      }
+    }
+    if (!verdictLines.length) verdictLines = sec7;
+
+    var vText = verdictLines.join('\n');
+    var vBadge = /❌/.test(vText) ? '❌' : (/⚠/.test(vText) ? '⚠️' : (/✅/.test(vText) ? '✅' : 'ℹ️'));
+
+    var pathLines = [].concat(buckets['5'] || [], buckets['6'] || [], extra7);
+    var dacLines = buckets['4'] || [];
+    var policyLines = [].concat(buckets['1'] || [], buckets['1b'] || [], buckets['2'] || [], buckets['3'] || []);
+
+    var html = [];
+    html.push(makeAccSec('verdict', T('web.u008'), T('web.u009'), renderLinesHtml(verdictLines), false, vBadge));
+    if (pathLines.length) {
+      html.push(makeAccSec('path', T('web.u010'), T('web.u011'), renderLinesHtml(pathLines), true, ''));
+    }
+    if (dacLines.length) {
+      html.push(makeAccSec('dac', T('web.u012'), T('web.u013'), renderLinesHtml(dacLines), true, ''));
+    }
+    if (policyLines.length) {
+      html.push(makeAccSec('policy', T('web.u014'), T('web.u015'), renderLinesHtml(policyLines), true, ''));
+    }
+
+    el.innerHTML = html.join('');
+    buildDoctorNav(el);
+    return true;
+  }
+
+  /** 跳到某一段：展开它、收起其它、滚到可见位置并短暂高亮 */
+  function jumpToDoctorSection(boxId, key) {
+    var box = $(boxId);
+    if (!box) return;
+    var secs = box.querySelectorAll('.log-sec');
+    var target = null;
+    for (var i = 0; i < secs.length; i++) {
+      if (secs[i].dataset.secKey === key) { target = secs[i]; break; }
+    }
+    if (!target) return;
+
+    for (var j = 0; j < secs.length; j++) {
+      secs[j].classList.toggle('collapsed', secs[j] !== target);
+    }
+
+    box.classList.add('has-jump');
+    var nav = document.getElementById(boxId + 'Nav');
+    if (nav) {
+      var chips = nav.querySelectorAll('.doc-chip');
+      for (var k = 0; k < chips.length; k++) {
+        chips[k].classList.toggle('active', chips[k].dataset.sec === key);
+      }
+    }
+
+    var anchorEl = (nav && !nav.hidden) ? nav : target;
+    var top = anchorEl.getBoundingClientRect().top + (window.scrollY || window.pageYOffset || 0);
+    var y = Math.max(0, top - 12);
+    if (window.HiFiMotion && window.HiFiMotion.settle) {
+      var startY = window.scrollY || window.pageYOffset || 0;
+      window.HiFiMotion.tween({
+        from: startY,
+        to: y,
+        omega: 14,
+        onFrame: function (v) { window.scrollTo(0, v); }
+      });
+    } else {
+      window.scrollTo({ top: y, behavior: 'smooth' });
+    }
+
+    target.classList.remove('flash');
+    void target.offsetWidth;
+    target.classList.add('flash');
+    setTimeout(function () { target.classList.remove('flash'); }, 1300);
+  }
+
   function renderTerminal(el, rawText, allowFold) {
     if (!el) return;
     var txt = String(rawText == null ? '—' : rawText);
@@ -871,20 +1318,25 @@
       el.textContent = txt || '—';
       return;
     }
+    if (allowFold && el.id === 'doctorBox' && tryRenderGroupedDoctor(el, lines)) {
+      return;
+    }
     var html = [];
     var inSec = false;
     for (var i = 0; i < lines.length; i++) {
       var l = lines[i];
-      var isSecHd = allowFold && /^(\s*===|\s*\[[0-9a-zA-Z]+\]|\s*[①②③④⑤⑥⑦⑧])/.test(l);
+      var isSecHd = allowFold && /^\s*\[[0-9]+[a-z]?\]/i.test(l);
+      var isItem = allowFold && /^\s*[①②③④⑤⑥⑦⑧]/.test(l);
       var cls = 'log-line';
       if (isSecHd) cls += ' hl-sec log-sec-hd';
-      else if (/✅|已生效|已挂载|RUNNING|PCM_24|PCM_32/.test(l)) cls += ' hl-ok';
-      else if (/⚠|失败|未生效|被拒|不支持/.test(l)) cls += ' hl-warn';
+      else if (isItem) cls += ' hl-item';
+      else if (/✅|已生效|已挂载|RUNNING|PCM_24|PCM_32|Active|Working/.test(l)) cls += ' hl-ok';
+      else if (/⚠|❌|失败|未生效|被拒|不支持|Downsampled|Inactive/.test(l)) cls += ' hl-warn';
 
       var nl = i < lines.length - 1 ? '\n' : '';
       if (isSecHd) {
         if (inSec) html.push('</div></div>');
-        html.push('<div class="log-sec"><span class="' + cls + '">' + esc(l) + nl + '</span><div class="log-sec-body">');
+        html.push('<div class="log-sec collapsed"><span class="' + cls + '">' + esc(l) + nl + '</span><div class="log-sec-body">');
         inSec = true;
       } else {
         html.push('<span class="' + cls + '">' + esc(l) + nl + '</span>');
@@ -892,6 +1344,7 @@
     }
     if (inSec) html.push('</div></div>');
     el.innerHTML = html.join('');
+    if (allowFold) buildDoctorNav(el);
   }
 
   function copyTerminal(boxId, btnEl) {
@@ -899,14 +1352,14 @@
     if (!el) return;
     var text = el.dataset.raw || el.textContent || '';
     if (!text || text === '—') {
-      toast('暂无可复制的日志内容');
+      toast(T("web.l5415"));
       return;
     }
     function ok() {
-      toast('已复制到剪贴板 (' + text.length + ' 字符)');
+      toast(T("web.l5416") + text.length + T("web.l5417"));
       if (btnEl) {
         var orig = btnEl.textContent;
-        btnEl.textContent = '已复制 ✓';
+        btnEl.textContent = T("web.l5418");
         setTimeout(function () { btnEl.textContent = orig; }, 1400);
       }
     }
@@ -929,7 +1382,7 @@
       document.body.removeChild(ta);
       onOk();
     } catch (e) {
-      toast('复制失败，请长按日志区域手动选择复制');
+      toast(T("web.l5419"));
     }
   }
 
@@ -938,7 +1391,7 @@
     if (!el) return;
     var secs = el.querySelectorAll('.log-sec');
     if (!secs.length) {
-      toast('请先运行校验生成分段报告');
+      toast(T("web.l5420"));
       return;
     }
     var anyOpen = false;
@@ -948,7 +1401,8 @@
     for (var j = 0; j < secs.length; j++) {
       secs[j].classList.toggle('collapsed', anyOpen);
     }
-    if (btnEl) btnEl.textContent = anyOpen ? '展开全部' : '分段折叠';
+    if (!anyOpen) el.classList.remove('has-jump');
+    if (btnEl) btnEl.textContent = anyOpen ? T("web.l5421") : T("web.l5422");
   }
 
   function currentPreset() {
@@ -969,8 +1423,8 @@
       b.className = 'pill' + (Number(state.max) === r[0] ? ' sel' : '');
       b.dataset.v = r[0];
       b.textContent = r[1];
-      if (r[0] === 96000) b.title = '高清臻音 · 96 kHz / 24-bit';
-      if (r[0] === 384000) b.title = 'CX31993 / 支持 384k 的小尾巴';
+      if (r[0] === 96000) b.title = T("web.l5423");
+      if (r[0] === 384000) b.title = T("web.l5424");
       host.appendChild(b);
     });
     var mh = $('pillMixer');
@@ -982,7 +1436,7 @@
         el.dataset.v = m[0];
         el.textContent = m[1];
         var em = document.createElement('em');
-        em.textContent = m[2];
+        em.textContent = m[2] ? T(m[2]) : '';
         el.appendChild(em);
         mh.appendChild(el);
       });
@@ -996,7 +1450,7 @@
         el.dataset.h = m[0];
         el.textContent = m[1];
         var em = document.createElement('em');
-        em.textContent = m[2];
+        em.textContent = m[2] ? T(m[2]) : (m[3] || '');
         el.appendChild(em);
         ph.appendChild(el);
       });
@@ -1017,7 +1471,7 @@
       el.className = 'pill' + (Number(state.bits) === b[0] ? ' sel' : '');
       el.dataset.b = b[0];
       el.textContent = b[1];
-      el.title = b[2];
+      el.title = b[2] ? T(b[2]) : (b[3] || '');
       host.appendChild(el);
     });
   }
@@ -1032,7 +1486,7 @@
       el.dataset.v = r[0];
       el.textContent = r[1];
       var em = document.createElement('em');
-      em.textContent = r[2];
+      em.textContent = r[2] ? T(r[2]) : '';
       el.appendChild(em);
       host.appendChild(el);
     });
@@ -1046,8 +1500,8 @@
       var el = document.createElement('button');
       el.className = 'pill' + (Number(state.spkDsp) === b[0] ? ' sel' : '');
       el.dataset.d = b[0];
-      el.textContent = b[1];
-      el.title = b[2];
+      el.textContent = b[1] ? b[1] : T(b[3]);
+      el.title = b[2] ? T(b[2]) : '';
       host.appendChild(el);
     });
   }
@@ -1061,7 +1515,7 @@
       el.className = 'pill' + (Number(state.spkBits) === b[0] ? ' sel' : '');
       el.dataset.b = b[0];
       el.textContent = b[1];
-      el.title = b[2];
+      el.title = b[2] ? T(b[2]) : (b[3] || '');
       host.appendChild(el);
     });
   }
@@ -1082,7 +1536,7 @@
     var ro = $('paMeterReadout');
     if (ro) {
       if (state.paConfirm !== null) {
-        ro.textContent = '待确认 → ' + (state.paConfirm === 0 ? '0 dB' : '+' + state.paConfirm + ' dB');
+        ro.textContent = T("web.l5425") + (state.paConfirm === 0 ? '0 dB' : '+' + state.paConfirm + ' dB');
         ro.className = 'pa-readout mono tabular warn';
       } else if (cur === 0) {
         ro.textContent = '0 dB · SAFE';
@@ -1099,8 +1553,8 @@
     if (abLbl) {
       var target = state.paLastNonZero || 1;
       abLbl.textContent = cur === 0
-        ? ('A/B 对比：切至 +' + target + 'dB')
-        : ('A/B 对比：切回 0dB 原厂 (当前 +' + cur + 'dB)');
+        ? (T("web.l5426") + target + 'dB')
+        : (T("web.l5427") + cur + 'dB)');
     }
   }
 
@@ -1117,48 +1571,179 @@
       var armed = state.paConfirm === g[0];
       el.className = 'pill' + (cur === g[0] ? ' sel' : '') + (armed ? ' arm' : '');
       el.dataset.g = g[0];
-      el.textContent = g[1];
+      el.textContent = g[1] ? g[1] : T(g[2]);
       host.appendChild(el);
     });
     var st = $('paState');
     if (st) {
       if (state.paGain === null || state.paGain === undefined) {
-        st.textContent = '当前：未配置（出厂 0 · 原厂功率）';
+        st.textContent = T("web.l5428");
       } else if (Number(state.paGain) === 0) {
-        st.textContent = '当前：出厂 0（原厂功率，最安全）';
+        st.textContent = T("web.l5429");
       } else {
-        st.textContent = '当前：+' + Number(state.paGain) +
-          'dB（高于原厂功率，注意破音立即回出厂 0）';
+        st.textContent = T("web.l5430") + Number(state.paGain) +
+          T("web.l5431");
       }
       if (state.paBoost !== null && state.paBoost !== undefined && Number(state.paBoost) !== 2) {
-        st.textContent += '；boost ' + Number(state.paBoost) + '（非出厂满档 2，省电但削峰更早）';
+        st.textContent += '；boost ' + Number(state.paBoost) + T("web.l5432");
       }
     }
     syncPaVisuals();
   }
 
-  /* self test: everything we need to diagnose a failure remotely */
+  /* ---------------------------------------------------- real loudness (dB)
+     A SEPARATE lever from the PA power tier, because they do different things:
+     the tier writes the amplifier's own gain register, this writes the base
+     attenuation (ACF firmware) or the digital input gain.  On every device
+     measured so far the tier alone did not change the acoustic output, so the
+     two must never be presented as "the same knob, bigger". */
+  function renderDb(d) {
+    var pathEl = $('dbPath');
+    var stateEl = $('dbState');
+    var lbl = $('dbToggleLabel');
+    if (!pathEl || !stateEl) return;
+    d = d || {};
+    if (!d.path || d.path === 'none') {
+      pathEl.textContent = T("web.l5433");
+      pathEl.className = 'db-path off';
+      stateEl.textContent = T("web.l5434") +
+                            T("web.l5435");
+      if (lbl) lbl.textContent = T("web.l5436");
+      return;
+    }
+    if (d.path === 'acf') {
+      pathEl.textContent = T("web.l5437");
+      pathEl.className = 'db-path' + (d.active ? ' on' : '');
+      stateEl.textContent = d.active
+        ? (T("web.l5438") + (d.top == null ? '?' : d.top) +
+           T("web.l5439") + (d.bot == null ? '?' : d.bot) + T("web.l5440"))
+        : (T("web.l5441") + (d.top == null ? '?' : d.top) +
+           T("web.l5442") + (d.bot == null ? '?' : d.bot) + T("web.l5443"));
+      if (lbl) lbl.textContent = d.active ? T("web.l5444") : T("web.l5445");
+      return;
+    }
+    /* digital path */
+    pathEl.textContent = T("web.l5446");
+    pathEl.className = 'db-path' + (d.active ? ' on' : '');
+    var bits = [];
+    if (d.gain != null) bits.push(T("web.l5447") + d.gain + ' dB');
+    if (d.balance != null && Number(d.balance) !== 0) bits.push(T("web.l5448") + d.balance + ' dB');
+    if (d.margin != null) bits.push(T("web.l5449") + d.margin + ' dB');
+    stateEl.textContent = (d.active ? T("web.l5450") : T("web.l5451")) +
+      (bits.length ? bits.join(' · ') : T("web.l5452")) +
+      (d.muted ? T("web.l5453") : '') + (d.bypassed ? T("web.l5454") : '');
+    if (lbl) lbl.textContent = d.active ? T("web.l5455") : T("web.l5456");
+  }
+
+  /* Ask the controller for the loudness state.  Kept on its own command
+     (`pa db status`) rather than folded into `json`: the probe touches the
+     filesystem and a mounted blob, and `json` is polled by everything. */
+  function refreshDb() {
+    return hifi('pa db status').then(function (r) {
+      var txt = String(r.stdout || '');
+      var d = { path: 'none' };
+      if (/ACF/.test(txt)) {
+        d.path = 'acf';
+        var m = txt.match(/上扬 scene0\s*:\s*衰减\s*(\d+)/);
+        var n = txt.match(/下扬 scene0\s*:\s*衰减\s*(\d+)/);
+        if (m) d.top = Number(m[1]);
+        if (n) d.bot = Number(n[1]);
+        d.active = /已挂载自定义 ACF/.test(txt);
+      } else if (/数字域|inputGain/.test(txt)) {
+        d.path = 'dyn';
+        d.active = /运行中/.test(txt);
+        var g = txt.match(/^\s+gain\s+([-\d.]+)/m);
+        var b = txt.match(/^\s+balance\s+([-\d.]+)/m);
+        var vm = txt.match(/^\s+vcomp_margin\s+([-\d.]+)/m);
+        if (g) d.gain = Number(g[1]);
+        if (b) d.balance = Number(b[1]);
+        if (vm) d.margin = Number(vm[1]);
+        d.muted = /静音测试中/.test(txt);
+        d.bypassed = /已旁路/.test(txt);
+      }
+      dbState = d;
+      renderDb(d);
+      return d;
+    })['catch'](function () {
+      renderDb({ path: 'none' });
+      return { path: 'none' };
+    });
+  }
+
+  function dbToggle(d) {
+    var on = d && d.path === 'acf' ? !d.active : !d.active;
+    var cmd = on ? 'pa db on' : 'pa db off';
+    busy(true, on ? T("web.l5457") : T("web.l5458"));
+    return hifi(cmd).then(function (r) {
+      busy(false);
+      var txt = ((r.stdout || '') + (r.stderr || '')).trim();
+      if (r.errno !== 0) {
+        banner(T("web.l5459") + (txt || T("web.l5460")), true);
+      } else {
+        toast(on ? T("web.l5461") : T("web.l5462"));
+        banner('');
+      }
+      return refreshDb();
+    })['catch'](function (e) {
+      busy(false); banner(T("web.l5463") + explain(e), true);
+    });
+  }
+
+  /* self test: concise summary on top + collapsible technical details below so
+     ordinary users see at a glance whether the module is connected & active,
+     while tapping expands bridge/path/raw command info for troubleshooting. */
   function renderDiag() {
     var el = $('diagBox');
     if (!el) return;
-    var L = [];
-    L.push('root 桥接   : ' + (state.bridge || '— 未找到'));
-    L.push('调用形式    : ' + (state.form || '—') + '   [name3-json = exec(cmd, optsJson, cbName)]');
-    L.push('模块目录    : ' + (state.mod || '— 未解析'));
-    L.push('当前档位    : 混音 ' + fmtHz(state.mixer) + ' / 上限 ' + fmtHz(state.max) +
-           ' / 位深 ' + state.bits + 'bit');
+    var raw = [];
+    raw.push(T("web.l5464") + (state.bridge || T("web.l5465")));
+    raw.push(T("web.l5466") + (state.form || '—') + '   [name3-json = exec(cmd, optsJson, cbName)]');
+    raw.push(T("web.l5467") + (state.mod || T("web.l5468")));
+    raw.push(T("web.l5469") + fmtHz(state.mixer) + T("web.l5470") + fmtHz(state.max) +
+             T("web.l5471") + state.bits + 'bit');
     if (state.last) {
-      L.push('最后命令    : ' + state.last.cmd);
-      L.push('  errno     : ' + state.last.errno);
-      L.push('  stdout    : ' + (clip(state.last.stdout, 700) || '（空）'));
-      L.push('  stderr    : ' + (clip(state.last.stderr, 700) || '（空）'));
+      raw.push(T("web.l5472") + state.last.cmd);
+      raw.push('  errno     : ' + state.last.errno);
+      raw.push('  stdout    : ' + (clip(state.last.stdout, 700) || T("web.l5473")));
+      raw.push('  stderr    : ' + (clip(state.last.stderr, 700) || T("web.l5474")));
     } else {
-      L.push('最后命令    : — 还没有任何一条命令跑通');
+      raw.push(T("web.l5475"));
     }
-    renderTerminal(el, L.join('\n'), false);
+    el.dataset.raw = raw.join('\n');
+
+    var connOk = !!(state.bridge && state.mod);
+    var sumStatus = !connOk ? T('web.u021') : (state.applied ? T('web.u019') : T('web.u020'));
+    var sumBadge = !connOk ? '❌' : (state.applied ? '✅' : '⚠️');
+    var sumLines = [
+      sumStatus,
+      T('web.u022', fmtHz(state.mixer), fmtHz(state.max), state.bits)
+    ];
+    var envLines = [
+      T("web.l5464") + (state.bridge || T("web.l5465")),
+      T("web.l5466") + (state.form || '—'),
+      T("web.l5467") + (state.mod || T("web.l5468"))
+    ];
+    var cmdLines = state.last ? [
+      T("web.l5472") + state.last.cmd,
+      '  errno  : ' + state.last.errno,
+      '  stdout : ' + (clip(state.last.stdout, 700) || T("web.l5473")),
+      '  stderr : ' + (clip(state.last.stderr, 700) || T("web.l5474"))
+    ] : [T("web.l5475")];
+
+    var html = [];
+    html.push(makeAccSec('diag-sum', T('web.u016'), '', renderLinesHtml(sumLines), false, sumBadge));
+    html.push(makeAccSec('diag-env', T('web.u017'), T('web.u023'), renderLinesHtml(envLines), true, ''));
+    html.push(makeAccSec('diag-cmd', T('web.u018'), T('web.u024'), renderLinesHtml(cmdLines), true, ''));
+    el.innerHTML = html.join('');
   }
 
+  /* The last status object, so a language switch can repaint every label
+     without asking the device again. Cheap (one object) and it keeps the
+     switch instant. */
+  var LAST_STATUS = null;
+
   function renderStatus(s) {
+    LAST_STATUS = s;
     state.mixer = Number(s.mixer_rate);
     state.max = Number(s.max_rate);
     state.hifi = s.hifi_rate || 'auto';
@@ -1180,35 +1765,35 @@
     var badge = $('badgeApplied');
     var led = $('heroLed');
     if (s.enabled === 0) {
-      badge.textContent = '已还原原厂';
+      badge.textContent = T("web.l5476");
       badge.className = 'badge off';
       if (led) led.className = 'led-dot off';
     } else if (s.applied) {
-      badge.textContent = '补丁生效中';
+      badge.textContent = T("web.l5477");
       badge.className = 'badge on';
       if (led) led.className = 'led-dot on';
     } else {
-      badge.textContent = '未生效';
+      badge.textContent = T("web.l5478");
       badge.className = 'badge off';
       if (led) led.className = 'led-dot off';
     }
 
-    $('stApplied').textContent = s.applied ? '已挂载' : '未挂载';
+    $('stApplied').textContent = s.applied ? T("web.l5479") : T("web.l5480");
     $('stMixer').textContent = fmtHz(s.mixer_rate);
     $('stMax').textContent = fmtHz(s.max_rate);
     var stHf = $('stHifi');
     if (stHf) stHf.textContent = (s.hifi_rate || 'auto') === 'auto'
-      ? 'auto（跟随小尾巴最大率）' : fmtHz(s.hifi_rate) + '（锁定）';
+      ? T("web.l5481") : fmtHz(s.hifi_rate) + T("web.l5482");
     var stB = $('stBits');
     if (stB) stB.textContent = s.bit_depth ? (s.bit_depth + '-bit') : '—';
     var stS = $('stSpk');
     if (stS) stS.textContent = (s.spk_rate || 'auto') === 'auto'
-      ? 'auto（原厂）' : fmtHz(s.spk_rate) + '（锁定）';
+      ? T("web.l5483") : fmtHz(s.spk_rate) + T("web.l5484");
     var stSB = $('stSpkBits');
     if (stSB) stSB.textContent = state.spkBits + '-bit';
     var stDsp = $('stSpkDsp');
     if (stDsp) stDsp.textContent = Number(state.spkDsp) === 16
-      ? '16（关）' : state.spkDsp + '-bit（强制）';
+      ? T("web.l5485") : state.spkDsp + T("web.l5486");
     $('stAudio').textContent = s.audioserver || '—';
     var dia = s.dialect && s.dialect !== 'unknown'
       ? ' / ' + (s.dialect === 'qti' ? 'AIDL' : 'HIDL') : '';
@@ -1216,34 +1801,34 @@
     var stF = $('stFiles');
     if (stF) {
       var ok = Number(s.applied_files || 0), all = Number(s.total_files || 0);
-      stF.textContent = all ? (ok + ' / ' + all + ' 个文件') : '—';
+      stF.textContent = all ? (ok + ' / ' + all + T("web.l5487")) : '—';
     }
     var hOn = !(s.hal_enabled === 0 || s.hal_enabled === false);
     var hAll = Number(s.hal_files || 0), hOk = Number(s.hal_applied || 0);
     var stH = $('stHal');
     if (stH) {
-      if (!hOn) stH.textContent = '已关闭';
-      else if (!hAll) stH.textContent = '本机无此库';
-      else stH.textContent = hOk + ' / ' + hAll + ' 个库';
+      if (!hOn) stH.textContent = T("web.l5488");
+      else if (!hAll) stH.textContent = T("web.l5489");
+      else stH.textContent = hOk + ' / ' + hAll + T("web.l5490");
     }
-    $('stTarget').textContent = s.target || '未找到';
+    $('stTarget').textContent = s.target || T("web.l5491");
     renderTerminal($('logBox'), (s.log_tail || '').replace(/\n$/, '') || '—', false);
 
     if (s.old_module) {
-      banner('⚠ 检测到仍装着旧的一加 13 专用模块。两者会同时改写音频策略，建议先在管理器里卸载旧模块，再重启手机。', true);
+      banner(T("web.l5492"), true);
     } else if (!state.applied) {
-      banner('补丁当前未挂载，原厂策略正在生效。点「应用并生效」立即启用，或重启手机让模块开机自动生效。', false);
+      banner(T("web.l5493"), false);
     } else if (hOn && hAll && !hOk) {
-      banner('⚠ 策略层已生效，但 USB HAL 库（libalsautils）仍是原厂采样率表——' +
-             '真正的硬件上限大多卡在这里（常见 96k）。请点「应用并生效」重试，或重启一次让开机流程重新挂载；' +
-             '若连续两次都如此，请用「开始校验」或命令 hifi status 查看 HAL 层原因。', true);
+      banner(T("web.l5494") +
+             T("web.l5495") +
+             T("web.l5496"), true);
     } else if (hOn && !hAll) {
-      banner('本机没有 AOSP 的 USB HAL 库（可能是厂商自写 HAL），模块只对策略层生效——这是正常情况，无需处理。', false);
+      banner(T("web.l5497"), false);
     } else if (s.dac_max && Number(s.dac_max) < Number(s.max_rate)) {
-      banner('⚠ 检测到你的解码器上限只有 ' + fmtHz(s.dac_max) + '，但当前直通上限开到了 ' +
-             fmtHz(s.max_rate) + '。上限高于设备能力可能导致无声，建议调低。', true);
+      banner(T("web.l5498") + fmtHz(s.dac_max) + T("web.l5499") +
+             fmtHz(s.max_rate) + T("web.l5500"), true);
     } else if (s.dac_max && Number(s.dac_max) > Number(s.max_rate)) {
-      banner('检测到你的解码器最高支持 ' + fmtHz(s.dac_max) + '，当前上限只开到 ' + fmtHz(s.max_rate) + '。可以把它调高。', false);
+      banner(T("web.l5501") + fmtHz(s.dac_max) + T("web.l5502") + fmtHz(s.max_rate) + T("web.l5503"), false);
     } else {
       banner('');
     }
@@ -1261,24 +1846,24 @@
   function renderDac(s) {
     var box = $('dacBox');
     if (!s.dac_name) {
-      box.innerHTML = '<p class="muted">未检测到 USB 音频设备。插上小尾巴后点击「重新检测」。</p>';
+      box.innerHTML = '<p class="muted">' + esc(T('web.u001')) + '</p>';
       return;
     }
     var html = '<div class="dname">' + esc(s.dac_name) + '</div>';
-    html += '<div class="drow">芯片上报最高采样率：<b>' + fmtHz(s.dac_max) + '</b></div>';
+    html += '<div class="drow">' + esc(T('web.u002')) + '<b>' + fmtHz(s.dac_max) + '</b></div>';
     if (s.dac_formats) {
-      html += '<div class="drow">芯片上报格式：<b>' + esc(s.dac_formats) + '</b>（S16_LE = 16bit，S24_3LE = 24bit，S32_LE = 32bit）</div>';
+      html += '<div class="drow">' + esc(T('web.u003')) + '<b>' + esc(s.dac_formats) + '</b>' + esc(T('web.u004')) + '</div>';
     }
     var cap = dacBits(s.dac_formats);
     if (state.max && s.dac_max && Number(state.max) > Number(s.dac_max)) {
-      html += '<div class="drow">⚠ 当前直通上限高于解码器能力，可能出现无声，建议调低。</div>';
+      html += '<div class="drow">' + esc(T('web.u005')) + '</div>';
     }
     if (cap && state.bits && Number(state.bits) > cap) {
-      html += '<div class="drow">⚠ 当前位深 ' + state.bits + 'bit 高于解码器能力（' + cap +
-              'bit）—— 也可能无声，建议把位深降到 ' + cap + 'bit。</div>';
+      html += '<div class="drow">⚠ ' + state.bits + T("web.l5504") + cap +
+              T("web.l5505") + cap + 'bit</div>';
     }
     if (Number(s.dac_max) >= 96000) {
-      html += '<div class="drow">提示：96 kHz 与 192 kHz 档位始终保留，可用于兼容性排查。</div>';
+      html += '<div class="drow">' + esc(T('web.u006')) + '</div>';
     }
     box.innerHTML = html;
   }
@@ -1316,7 +1901,7 @@
     var pp = $('pillPa');
     if (pp) Array.prototype.forEach.call(pp.children, function (b) { b.disabled = !!on; });
     if (on && label) $('btnApply').textContent = label;
-    if (!on) $('btnApply').textContent = '应用并生效';
+    if (!on) $('btnApply').textContent = T("web.l5506");
   }
 
   /* -------------------------------------------------------------- commands */
@@ -1356,16 +1941,16 @@
   function explain(e) {
     var m = String((e && e.message) || e);
     if (m === 'ROOT_BRIDGE_MISSING') {
-      return '当前环境没有 KernelSU / APatch 的 Root 桥接。请用终端执行：su -c "' +
+      return T('web.u007') + 'su -c "' +
              '/data/adb/modules/' + MOD_ID + '/bin/hifi status"';
     }
     if (m === 'ROOT_BRIDGE_NO_RESULT') {
-      return 'root 桥接对外可见（' + (state.bridge || '?') + '），但 ' + FORMS.length +
-             ' 种调用形式没有一个回调。请把下面「自检」里的内容发出来。';
+      return T("web.l5507") + (state.bridge || '?') + T("web.l5508") + FORMS.length +
+             T("web.l5509");
     }
     if (m === 'MODULE_DIR_NOT_FOUND') {
-      return 'root 桥接是通的（' + (state.bridge || '?') + '，形式 ' + (state.form || '?') +
-             '），但三种探测都没找到模块目录。说明模块没装好、被禁用，或 id 不是 ' + MOD_ID + '。';
+      return T("web.l5510") + (state.bridge || '?') + T("web.l5511") + (state.form || '?') +
+             T("web.l5512") + MOD_ID + '。';
     }
     return m;
   }
@@ -1377,110 +1962,234 @@
         var txt = String(r.stdout || '').trim();
         var start = txt.indexOf('{');
         if (start < 0) {
-          throw new Error('BAD_STATUS（hifi json 没有输出 JSON，stderr: ' +
+          throw new Error(T("web.l5513") +
                           clip(String(r.stderr || '').trim(), 200) + '）');
         }
         renderStatus(JSON.parse(txt.slice(start)));
         busy(false);
+        refreshDb();
       })
       ['catch'](function (e) {
         busy(false);
         var m = String((e && e.message) || e);
         if (m === 'ROOT_BRIDGE_MISSING') {
-          $('badgeApplied').textContent = '无 Root 桥接';
+          $('badgeApplied').textContent = T("web.l5514");
           $('badgeApplied').className = 'badge off';
           var led = $('heroLed');
           if (led) led.className = 'led-dot off';
         }
-        banner('读取状态失败：' + explain(e), true);
+        banner(T("web.l5515") + explain(e), true);
         renderDiag();
       });
   }
 
+  /* --------------------------------------------------- two-phase apply
+     `hifi apply --bg` forks the real work and returns at once; the verdict
+     lands in a file on the device as "done <rc> <started> <finished>".
+     Polling that file is the ONLY thing the page does while work runs, so the
+     UI stays responsive and the user sees progress instead of a dead button.
+
+     Three failure modes this has to survive, all of which happen on real
+     devices:
+       * the bridge dies mid-poll  -> we keep polling, because the WORK is on
+         the device and it may well still finish; only BG_MAX_MS gives up.
+       * the verdict never appears (child killed, ROM rebooted) -> BG_MAX_MS
+         ends the wait with an honest "还在后台跑" instead of a fake success.
+       * `busy` locked gesture handling -> body gets touch-action: pan-y for
+         the duration, so a scroll is not swallowed by the disabled controls.
+  */
+  var bgTimer = null;
+
+  function bgStop() {
+    if (bgTimer) { clearInterval(bgTimer); bgTimer = null; }
+    document.body.classList.remove('bg-busy');
+  }
+
+  /* Submit one command in the background and resolve with its exit code.
+     `cmd` is a fixed verb from this file (never user text), `arg` is its single
+     operand -- both are passed as separate argv slots by the controller. */
+  function runBg(cmd, arg, onTick) {
+    return new Promise(function (resolve, reject) {
+      var started = Date.now();
+      bgStop();
+      /* The document-level flag is what keeps scrolling alive while every
+         control is disabled: without it the WebView treats the whole gesture
+         as pending input and drops it. */
+      document.body.classList.add('bg-busy');
+
+      hifi('run-status').then(function (r) {
+        var txt = String(r.stdout || '').trim();
+        if (!txt) return null;                    /* nothing ran yet: fine     */
+        return txt;
+      })['catch'](function () { return null; }).then(function (cur) {
+        /* A live run from a previous tap is not ours to wait on -- the device
+           would refuse the submit anyway.  Tell the user rather than queue. */
+        if (cur && cur.indexOf('running') === 0) {
+          bgStop();
+          reject(new Error(T("web.l5516")));
+          return;
+        }
+        return hifi(cmd + ' --bg' + (arg ? ' ' + arg : ''));
+      }).then(function (r) {
+        if (!r) return;
+        var out = String((r.stdout || '') + (r.stderr || '')).trim();
+        /* rc=75 is the controller's "busy" answer: a real child is alive.
+           Surface it instead of pretending the tap was accepted. */
+        if (r.errno === 75 || /^busy\b/.test(out)) {
+          bgStop();
+          reject(new Error(T("web.l5517")));
+          return;
+        }
+        if (r.errno !== 0 || /failed/i.test(out)) {
+          bgStop();
+          reject(new Error(out || T("web.l5518")));
+          return;
+        }
+        bgTimer = setInterval(function () {
+          hifi('run-status').then(function (rr) {
+            var v = String(rr.stdout || '').trim();
+            if (!v || v === 'idle') {
+              /* no verdict yet -- the child may not have written one at all  */
+            } else if (v.indexOf('running') === 0) {
+              if (onTick) onTick(Date.now() - started);
+              return;
+            } else if (v.indexOf('done') === 0) {
+              var parts = v.split(/\s+/);
+              bgStop();
+              resolve({ rc: Number(parts[1]), started: parts[2], finished: parts[3] });
+              return;
+            }
+            if (Date.now() - started > BG_MAX_MS) {
+              bgStop();
+              reject(new Error(T("web.l5519")));
+              return;
+            }
+            if (onTick) onTick(Date.now() - started);
+          })['catch'](function () {
+            /* a poll error is NOT a task failure: the work runs on the device  */
+            if (Date.now() - started > BG_MAX_MS) {
+              bgStop();
+              reject(new Error(T("web.l5520")));
+            }
+          });
+        }, BG_POLL_MS);
+      })['catch'](function (e) {
+        bgStop();
+        reject(e);
+      });
+    });
+  }
+
+  function applyLabel(sec) {
+    return sec > 30 ? T("web.l5521") + sec + T("web.l5522") : T("web.l5523");
+  }
+
   function applySettings() {
-    busy(true, '应用中…');
-    return hifi('set mixer ' + state.mixer)
-      .then(function () { return hifi('set max ' + state.max); })
-      .then(function () { return hifi('set hifirate ' + state.hifi); })
-      .then(function () { return hifi('set bitdepth ' + state.bits); })
-      .then(function () { return hifi('set spk ' + state.spk); })
-      .then(function () { return hifi('set spkbits ' + state.spkBits); })
-      .then(function () { return hifi('set spkdsp ' + state.spkDsp); })
-      .then(function () { return hifi('set restart ' + (state.restart ? 1 : 0)); })
-      .then(function () { return hifi('set enabled 1'); })
-      .then(function () { return hifi('apply'); })
-      .then(function (r) {
+    busy(true, T("web.l5524"));
+    /* Batch all nine knob writes into a single root invocation (~0.3s instead
+       of 9 sequential ~0.35s shell spawns = ~3s saved), then launch the heavy
+       apply asynchronously via runBg(). */
+    var setCmd = 'set mixer ' + state.mixer +
+                 ' max ' + state.max +
+                 ' hifirate ' + state.hifi +
+                 ' bitdepth ' + state.bits +
+                 ' spk ' + state.spk +
+                 ' spkbits ' + state.spkBits +
+                 ' spkdsp ' + state.spkDsp +
+                 ' restart ' + (state.restart ? 1 : 0) +
+                 ' enabled 1';
+    return hifi(setCmd)
+      .then(function () {
+        return runBg('apply', '', function (ms) {
+          busy(true, applyLabel(Math.floor(ms / 1000)));
+        });
+      })
+      .then(function (res) {
         busy(false);
-        if (r.errno !== 0) { banner('应用失败：' + ((r.stdout + r.stderr).trim() || 'unknown'), true); }
-        else {
-          toast('已应用 · 混音 ' + fmtHz(state.mixer) + ' / 上限 ' + fmtHz(state.max) +
-                ' / HiFi 口 ' + state.hifi + ' / 位深 ' + state.bits + 'bit' +
-                ' / 扬声器 ' + (state.spk === 'auto' ? 'auto' : fmtHz(state.spk)) + ' / ' + state.spkBits + 'bit' +
-                ' / DSP ' + (Number(state.spkDsp) === 16 ? '关' : state.spkDsp + 'bit'));
+        if (res.rc !== 0) {
+          banner(T("web.l5525") + res.rc + T("web.l5526"), true);
+        } else {
+          toast(T("web.l5527") + fmtHz(state.mixer) + T("web.l5528") + fmtHz(state.max) +
+                T("web.l5529") + state.hifi + T("web.l5530") + state.bits + 'bit' +
+                T("web.l5531") + (state.spk === 'auto' ? 'auto' : fmtHz(state.spk)) + ' / ' + state.spkBits + 'bit' +
+                ' / DSP ' + (Number(state.spkDsp) === 16 ? T("web.l5532") : state.spkDsp + 'bit'));
           banner('');
         }
         return refresh();
       })
-      ['catch'](function (e) { busy(false); banner('应用失败：' + explain(e), true); renderDiag(); });
+      ['catch'](function (e) {
+        busy(false); banner(T("web.l5533") + explain(e), true); renderDiag();
+      });
   }
 
   function applyPreset(key) {
     var p = PRESETS[key];
     if (!p) return;
-    busy(true, '应用中…');
+    busy(true, T("web.l5534"));
 
     if (p.auto) {
+      /* `preset auto` reads the dongle and then applies, so it is as expensive
+         as a plain apply -- same two-phase treatment.  The dongle probe result
+         only exists in the RUN LOG, so the success copy is generic here. */
       return hifi('set restart ' + (state.restart ? 1 : 0))
-        .then(function () { return hifi('preset auto'); })
-        .then(function (r) {
+        .then(function () {
+          return runBg('preset', 'auto', function (ms) {
+            busy(true, applyLabel(Math.floor(ms / 1000)));
+          });
+        })
+        .then(function (res) {
           busy(false);
-          var txt = ((r.stdout || '') + (r.stderr || '')).trim();
-          if (r.errno !== 0) {
-            banner(txt || '自动识别失败：没有检测到 USB 音频设备', true);
+          if (res.rc !== 0) {
+            banner(T("web.l5535"), true);
           } else {
-            toast('已自动识别并配置');
-            banner(txt, false);
+            toast(T("web.l5536"));
+            banner('');
           }
           return refresh();
         })
-        ['catch'](function (e) { busy(false); banner('自动识别失败：' + explain(e), true); renderDiag(); });
+        ['catch'](function (e) { busy(false); banner(T("web.l5537") + explain(e), true); renderDiag(); });
     }
 
     state.mixer = p.mixer;
     state.max = p.max;
     state.bits = p.bits;
     return hifi('set restart ' + (state.restart ? 1 : 0))
-      .then(function () { return hifi('preset ' + key); })
-      .then(function (r) {
+      .then(function () {
+        return runBg('preset', key, function (ms) {
+          busy(true, applyLabel(Math.floor(ms / 1000)));
+        });
+      })
+      .then(function (res) {
         busy(false);
-        if (r.errno !== 0) {
-          banner('预设应用失败：' + ((r.stdout + r.stderr).trim() || 'unknown'), true);
+        if (res.rc !== 0) {
+          banner(T("web.l5538") + res.rc + T("web.l5539"), true);
         } else {
-          toast('已切换到「' + p.label + '」· ' + fmtHz(p.max) + ' / ' + p.bits + 'bit');
+          var plbl = p.labelKey ? T(p.labelKey) : key;
+          toast(T("web.l5540") + plbl + '」· ' + fmtHz(p.max) + ' / ' + p.bits + 'bit');
           banner('');
         }
         return refresh();
       })
-      ['catch'](function (e) { busy(false); banner('预设应用失败：' + explain(e), true); renderDiag(); });
+      ['catch'](function (e) { busy(false); banner(T("web.l5541") + explain(e), true); renderDiag(); });
   }
 
   /* deep verification: run the on-device four-layer probe and show it in the page */
   function runDoctor() {
     var out = $('doctorBox');
-    busy(true, '校验中…');
-    if (out) renderTerminal(out, '正在采集四层证据（配置层 / 系统层 / 能力层 / 链路层）…\n' +
-      '提示：链路层只有在【正在播放】时才看得到，请保持音乐播放。', false);
+    busy(true, T("web.l5542"));
+    if (out) renderTerminal(out, T("web.l5543") +
+      T("web.l5544"), false);
     return hifi('doctor')
       .then(function (r) {
         busy(false);
         var txt = ((r.stdout || '') + (r.stderr || '')).trim();
-        if (out) renderTerminal(out, txt || '（没有输出）', true);
-        toast('校验完成');
+        if (out) renderTerminal(out, txt || T("web.l5545"), true);
+        toast(T("web.l5546"));
       })
       ['catch'](function (e) {
         busy(false);
-        if (out) renderTerminal(out, '校验失败：' + explain(e), false);
-        banner('校验失败：' + explain(e), true);
+        if (out) renderTerminal(out, T("web.l5547") + explain(e), false);
+        banner(T("web.l5548") + explain(e), true);
         renderDiag();
       });
   }
@@ -1488,42 +2197,42 @@
   /* device adaptation info: the [8] half, kept in its own pane */
   function runAdapt() {
     var out = $('adaptBox');
-    busy(true, '采集适配信息…');
-    if (out) renderTerminal(out, '正在采集机型适配信息（策略文件 / 补丁基线 / 真实输出路径）…\n' +
-      '换机型或刷入无效时，把这一整段发给维护者即可定位。', false);
+    busy(true, T("web.l5549"));
+    if (out) renderTerminal(out, T("web.l5550") +
+      T("web.l5551"), false);
     return hifi('adapt')
       .then(function (r) {
         busy(false);
         var txt = ((r.stdout || '') + (r.stderr || '')).trim();
-        if (out) renderTerminal(out, txt || '（没有输出）', true);
-        toast('适配信息已采集');
+        if (out) renderTerminal(out, txt || T("web.l5552"), true);
+        toast(T("web.l5553"));
       })
       ['catch'](function (e) {
         busy(false);
-        if (out) renderTerminal(out, '采集失败：' + explain(e), false);
-        banner('采集失败：' + explain(e), true);
+        if (out) renderTerminal(out, T("web.l5554") + explain(e), false);
+        banner(T("web.l5555") + explain(e), true);
         renderDiag();
       });
   }
 
   function runSpeaker(tier) {
-    busy(true, '优化中…');
+    busy(true, T("web.l5556"));
     return hifi('speaker ' + tier)
       .then(function (r) {
         busy(false);
         var txt = ((r.stdout || '') + (r.stderr || '')).trim();
         if (r.errno !== 0) {
-          banner('扬声器' + (tier === 'auto' ? '还原' : '优化') + '失败：' + (txt || 'unknown'), true);
+          banner(T("web.l5557") + (tier === 'auto' ? T("web.l5558") : T("web.l5559")) + T("web.l5560") + (txt || 'unknown'), true);
         } else if (tier === 'loud') {
-          toast('扬声器响度已增强 Turbo（出厂满血Profile + 升压满载 + 数字前级补偿）');
+          toast(T("web.l5561"));
         } else {
-          toast(tier === 'auto' ? '扬声器已还原原厂' : '扬声器已优化 (44.1k / 24bit)');
+          toast(tier === 'auto' ? T("web.l5562") : T("web.l5563"));
         }
         return refresh();
       })
       ['catch'](function (e) {
         busy(false);
-        banner('扬声器' + (tier === 'auto' ? '还原' : '优化') + '失败：' + explain(e), true);
+        banner(T("web.l5564") + (tier === 'auto' ? T("web.l5565") : T("web.l5566")) + T("web.l5567") + explain(e), true);
         renderDiag();
       });
   }
@@ -1544,10 +2253,10 @@
     if (n > 0) state.paLastNonZero = n;
     if (state.paConfirm !== n) {
       state.paConfirm = n;
-      var lvl = n === 0 ? '回到出厂 0（原厂功率，最安全）'
-                        : '把扬声器 PA 增益提高到 +' + n + 'dB';
-      banner('⚠ ' + lvl + ' —— 这会直接增大扬声器驱动功率，可能造成振膜损伤/失真/硬件损坏。' +
-             '再次点击同一档确认执行；听到破音立即回出厂 0。', true);
+      var lvl = n === 0 ? T("web.l5568")
+                        : T("web.l5569") + n + 'dB';
+      banner('⚠ ' + lvl + T("web.l5570") +
+             T("web.l5571"), true);
       var host = $('pillPa');
       if (host) {
         Array.prototype.forEach.call(host.children, function (b) {
@@ -1560,52 +2269,54 @@
       return;
     }
     state.paConfirm = null;
-    busy(true, '调整 PA…');
+    busy(true, T("web.l5572"));
     var tier = n === 0 ? 'gain reset' : 'gain ' + n;
     return hifi('pa ' + tier)
       .then(function (r) {
         busy(false);
         var txt = ((r.stdout || '') + (r.stderr || '')).trim();
         if (r.errno !== 0 || /不支持|未识别|被拒/.test(txt)) {
-          banner('Smart PA 调整失败：' + (txt || 'unknown'), true);
+          banner(T("web.l5573") + (txt || 'unknown'), true);
           toast('⚠️ ' + (paFailLine(txt) ||
-                 '本机 Smart PA 不支持档位调节（可回传 hifi adapt 协助适配）'));
+                 T("web.l5574")));
         } else if (n === 0) {
-          toast('PA 增益已恢复出厂');
+          toast(T("web.l5575"));
           banner(txt, false);
         } else {
           var dbm = txt.match(/≈\s*\+([0-9]+(?:\.[0-9]+)?)\s*dB/);
-          var abs = dbm ? ('，出厂 +20dB → 现在 ≈+' + dbm[1] + 'dB') : '';
-          toast('PA 增益已切到 +' + n + ' dB 档' + abs + '，扬声器已生效');
+          var abs = dbm ? (T("web.l5576") + dbm[1] + 'dB') : '';
+          toast(T("web.l5577") + n + T("web.l5578") + abs + T("web.l5579"));
           banner(txt, false);
         }
         return refresh();
       })
       ['catch'](function (e) {
         busy(false);
-        banner('Smart PA 调整失败：' + explain(e), true);
+        banner(T("web.l5580") + explain(e), true);
         renderDiag();
       });
   }
 
   /* one-tap restore: lossless, reversible, settings are kept */
   function restoreFactory() {
-    var msg = '一键还原：立即卸载补丁、回到原厂音频策略，并重启音频服务。\n\n' +
-              '· 无损且可逆，原厂文件从未被改写\n' +
-              '· 当前播放会中断\n' +
-              '· 你设过的参数会保留，随时可以再启用\n\n确定继续？';
+    var msg = T("web.l5581") +
+              T("web.l5582") +
+              T("web.l5583") +
+              T("web.l5584");
     if (!window.confirm(msg)) return;
-    busy(true, '还原中…');
-    hifi('restore').then(function (r) {
+    busy(true, T("web.l5585"));
+    runBg('restore', '', function (ms) {
+      busy(true, ms > 20000 ? T("web.l5586") + Math.floor(ms / 1000) + 's' : T("web.l5587"));
+    }).then(function (res) {
       busy(false);
-      if (r.errno !== 0) {
-        banner('还原失败：' + ((r.stdout + r.stderr).trim() || 'unknown'), true);
+      if (res.rc !== 0) {
+        banner(T("web.l5588") + res.rc + T("web.l5589"), true);
       } else {
-        toast('已一键还原为原厂策略');
+        toast(T("web.l5590"));
         banner('');
       }
       return refresh();
-    })['catch'](function (e) { busy(false); banner('还原失败：' + explain(e), true); renderDiag(); });
+    })['catch'](function (e) { busy(false); banner(T("web.l5591") + explain(e), true); renderDiag(); });
   }
 
   /* ---------------------------------------------------------------- events */
@@ -1628,6 +2339,13 @@
       return;
     }
 
+    /* 深度校验：点章节胶囊直接定位 */
+    var chip = ev.target.closest ? ev.target.closest('.doc-chip') : null;
+    if (chip && chip.dataset.sec) {
+      jumpToDoctorSection('doctorBox', chip.dataset.sec);
+      return;
+    }
+
     var el = ev.target.closest ? ev.target.closest('.pill') : null;
     if (!el) return;
     var host = el.parentNode;
@@ -1645,19 +2363,57 @@
     renderPills();
   });
 
+  /* ---------------------------------------------------- 物理弹簧交互接入
+   * 1) 按钮 / 胶囊：按下缩小，松手带速度弹回（ζ=1，不振荡）
+   * 2) 页面：滚到顶/底继续拉时走橡皮筋，抬手带速度回弹
+   * 两条都只在支持时启用，失败不影响原有功能。
+   */
+  (function initSpringUI() {
+    var M = window.HiFiMotion;
+    if (!M) return;
+
+    function wirePress(root) {
+      var els = root.querySelectorAll('.pill, .btn, .doc-chip, .switch');
+      for (var i = 0; i < els.length; i++) {
+        if (els[i].__spring) continue;
+        els[i].__spring = true;
+        M.attachPressSpring(els[i], { depth: 0.972, omega: 26 });
+      }
+    }
+    wirePress(document);
+
+    /* 胶囊是动态重建的（renderPills 等），重建后补挂一次 */
+    var _renderPills = renderPills;
+    renderPills = function () {
+      _renderPills.apply(null, arguments);
+      wirePress(document);
+    };
+
+    /* 页面橡皮筋：只在触屏上接管，桌面滚轮不受影响。
+       必须 transform `.wrap` 而不是 `document.body`：给 body 加 transform 会让
+       body 变成 `position: fixed` 的包含块，导致 `body::before` 自定义壁纸从
+       100vh 拉伸到整页高度（下拉/上拉越界时壁纸突然放大，松手回弹恢复）。 */
+    var detach = M.attachRubberBand(window, {
+      axis: 'y',
+      omega: 22,
+      content: document.querySelector('.wrap') || document.body
+    });
+    window.__detachRubber = detach;
+  })();
+
   $('btnRestart').addEventListener('click', function () {
     state.restart = !state.restart;
     renderPills();
   });
   $('btnApply').addEventListener('click', applySettings);
   $('btnReset').addEventListener('click', restoreFactory);
-  $('btnRefresh').addEventListener('click', function () { refresh(); toast('已刷新'); });
+  $('btnRefresh').addEventListener('click', function () { refresh(); toast(T("web.l5592")); });
   $('btnDac').addEventListener('click', function () {
     busy(true);
     hifi('dac').then(function () { return refresh(); }).then(function () {
       busy(false);
-      toast('已重新检测');
-    })['catch'](function (e) { busy(false); banner('检测失败：' + explain(e), true); renderDiag(); });
+      toast(T("web.l5593"));
+    })['catch'](function (e) { busy(false); banner(T("web.l5594") + explain(e), true); renderDiag(); });
   });
 
   /* Smart PA Quick A/B Audition & Instant 0dB Safe Reset */
@@ -1683,6 +2439,43 @@
     });
   }
 
+  /* Real-loudness row: toggle / A-B / reset.  Each keeps its own state so a
+     failed probe never blocks the PA tier above it. */
+  var dbState = { path: 'none' };
+  var btnDbToggle = $('btnDbToggle');
+  if (btnDbToggle) {
+    btnDbToggle.addEventListener('click', function () { dbToggle(dbState); });
+  }
+  var btnDbAB = $('btnDbAB');
+  if (btnDbAB) {
+    btnDbAB.addEventListener('click', function () {
+      busy(true, T("web.l5595"));
+      hifi('pa db ab').then(function (r) {
+        busy(false);
+        var txt = ((r.stdout || '') + (r.stderr || '')).trim();
+        if (r.errno !== 0) banner('A/B：' + (txt || T("web.l5596")), true);
+        else { toast(/已旁路/.test(txt) ? T("web.l5597") : T("web.l5598")); banner(''); }
+        return refreshDb();
+      })['catch'](function (e) { busy(false); banner('A/B：' + explain(e), true); });
+    });
+  }
+  var btnDbReset = $('btnDbReset');
+  if (btnDbReset) {
+    btnDbReset.addEventListener('click', function () {
+      if (!window.confirm(T("web.l5599") +
+            T("web.l5600") +
+            T("web.l5601"))) return;
+      busy(true, T("web.l5602"));
+      hifi('pa db reset').then(function (r) {
+        busy(false);
+        var txt = ((r.stdout || '') + (r.stderr || '')).trim();
+        if (r.errno !== 0) banner(T("web.l5603") + (txt || T("web.l5604")), true);
+        else { toast(T("web.l5605")); banner(''); }
+        return refreshDb();
+      })['catch'](function (e) { busy(false); banner(T("web.l5606") + explain(e), true); });
+    });
+  }
+
   /* force a full re-probe of the root bridge and of the module directory */
   var btnDiag = $('btnDiag');
   if (btnDiag) {
@@ -1693,7 +2486,7 @@
       state.last = null;
       renderDiag();
       refresh();
-      toast('已重新自检');
+      toast(T("web.l5607"));
     });
   }
 
@@ -1708,6 +2501,21 @@
   var btnSpkAuto = $('btnSpkAuto');
   if (btnSpkAuto) btnSpkAuto.addEventListener('click', function () { runSpeaker('auto'); });
 
+  /* Language: load the saved choice, then paint the static DOM once. The
+     dynamic renderers below run after it, so their text is already in the
+     right language on first paint rather than flashing Chinese first. */
+  var btnLang = $('btnLang');
+  if (btnLang) {
+    btnLang.addEventListener('click', function () {
+      var next = (I18N.lang === 'zh') ? 'en' : 'zh';
+      busy(true);
+      setLang(next, true).then(function () {
+        busy(false);
+        toast(I18N.lang === 'en' ? 'Language: English' : '界面语言：中文');
+      })['catch'](function () { busy(false); });
+    });
+  }
+
   renderPills();
   renderBits();
   renderSpk();
@@ -1717,5 +2525,7 @@
   bgInit();
   bgBind();
   renderDiag();
-  refresh();
+  /* initLang resolves before the first status read, so the panes that refresh()
+     fills are built with the saved language already active. */
+  initLang().then(function () { refresh(); }, function () { refresh(); });
 })();

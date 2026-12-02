@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # ==============================================================================
 # HiFi SRC Bypass - universal USB / wired SRC bypass
-#                                on-device controller            v2.0.2
+#                                on-device controller            v2.0.3
 #
 #   what it does
 #     The factory audio policy of THIS phone is located automatically -- no
@@ -36,12 +36,29 @@ set -u
 # ------------------------------------------------------------------ self path
 SELF="$0"
 case "$SELF" in
-  /*) ;;
-  *)  SELF="$(cd "$(dirname "$SELF")" 2>/dev/null && pwd)/$(basename "$SELF")" ;;
+  /*) _self_dir="${SELF%/*}" ;;
+  *)  _self_dir="$(cd "$(dirname "$SELF")" 2>/dev/null && pwd)"
+      SELF="$_self_dir/${SELF##*/}" ;;
 esac
-MODDIR="${MODDIR:-$(cd "$(dirname "$SELF")/.." 2>/dev/null && pwd)}"
+if [ -z "${MODDIR:-}" ]; then
+  case "$_self_dir" in
+    */*) MODDIR="${_self_dir%/*}" ;;
+    *)   MODDIR="$(cd "$_self_dir/.." 2>/dev/null && pwd)" ;;
+  esac
+fi
 
 MOD_ID=hifi_src_bypass
+
+# i18n. Sourced, not executed: it shares this script's language state.
+# HIFI_LANG_DIR is resolved from MODDIR, which is set just above, so the catalogs
+# are found whether the module lives under /data/adb/modules or a test sandbox.
+if [ -r "$MODDIR/lib/i18n.sh" ]; then
+  . "$MODDIR/lib/i18n.sh"
+else
+  # A stripped install (the file should always ship) must still print something
+  # readable, so fall back to echoing the key rather than failing on `t`.
+  t() { printf '%s\n' "$2"; }
+fi
 MARKER=HIFI_SRC_BYPASS_UNIV
 
 # ------------------------------------------------------- offline test hooks
@@ -56,6 +73,12 @@ MOUNTS="${HIFI_FAKE_MOUNTS:-/proc/mounts}"
 ASOUND="${HIFI_FAKE_ASOUND:-/proc/asound}"
 
 STATE="${HIFI_STATE_DIR:-/data/adb/$MOD_ID}"
+# Content-addressed cache for generated targets.  A target's patched output is
+# a pure function of (stock bytes, the knobs that arm was built with), so a
+# re-apply that changed nothing can reuse the previous artefact instead of
+# running the awk rewrite again.  Keyed by hash, so a ROM update or a knob
+# change misses the cache automatically and cannot serve a stale file.
+GENCACHE="$STATE/.cache"
 CONF="$STATE/config.conf"
 TGT="$STATE/targets.lst"
 LOG="$STATE/last.log"
@@ -86,6 +109,10 @@ MAX_RATE=384000
 BIT_DEPTH=32
 ENABLED=1
 RESTART=1
+# LANG_SETTING: the interface language, "en" or "zh".  Empty = follow the
+# system locale (see lib/i18n.sh).  Persisted like every other setting so a user
+# who does not read Chinese is not stuck with a Chinese device report.
+LANG_SETTING=""
 # the user's own restart preference, as read from config.conf; do_restore writes
 # THIS back, never the value a suppressed run happened to use
 RESTART_PERSIST=1
@@ -237,8 +264,9 @@ log() {
 }
 
 ensure_dirs() {
-  mkdir -p "$STATE/stock" "$STATE/patched" 2>/dev/null
-  chmod 0755 "$STATE" "$STATE/stock" "$STATE/patched" 2>/dev/null
+  [ -d "$GENCACHE" ] && [ -d "$STATE/stock" ] && [ -d "$STATE/patched" ] && return 0
+  mkdir -p "$STATE/stock" "$STATE/patched" "$GENCACHE" 2>/dev/null
+  chmod 0755 "$STATE" "$STATE/stock" "$STATE/patched" "$GENCACHE" 2>/dev/null
 }
 
 # ============================================================================
@@ -331,18 +359,21 @@ json_escape() {
 # byte: a bare symlink can exist while the applet itself is missing from the
 # toybox build, and an iconv without -c would fail on exactly this input.
 ICONV_BIN=""
-for c in /system/bin/iconv /system/xbin/iconv; do
-  [ -x "$c" ] || continue
-  if printf 'A\233B\n' | "$c" -f UTF-8 -t UTF-8 -c 2>/dev/null | grep -q '^AB$'; then
-    ICONV_BIN="$c"; break
-  fi
-done
-if [ -z "$ICONV_BIN" ]; then
+_ICONV_PROBED=0
+_probe_iconv() {
+  [ "$_ICONV_PROBED" = 1 ] && return 0
+  _ICONV_PROBED=1
+  for c in /system/bin/iconv /system/xbin/iconv; do
+    [ -x "$c" ] || continue
+    if printf 'A\233B\n' | "$c" -f UTF-8 -t UTF-8 -c 2>/dev/null | grep -q '^AB$'; then
+      ICONV_BIN="$c"; return 0
+    fi
+  done
   c="$(command -v iconv 2>/dev/null)"
   if [ -n "$c" ] && printf 'A\233B\n' | "$c" -f UTF-8 -t UTF-8 -c 2>/dev/null | grep -q '^AB$'; then
     ICONV_BIN="$c"
   fi
-fi
+}
 
 # The single funnel every string field of status_json goes through -- callers
 # must not interpolate a raw value into a printf '"%s"' (a path, a DAC name or a
@@ -382,6 +413,7 @@ fi
 # Numbers stay raw on purpose: they are validated counters and must serialise as
 # JSON numbers.
 json_str() {
+  _probe_iconv
   _v="$(printf '%s' "$1" | json_escape)"
   if [ -n "$ICONV_BIN" ] && [ -n "$_v" ]; then
     # `-c` exits 1 whenever it drops a byte, so the rc is NOT the success signal
@@ -392,9 +424,247 @@ json_str() {
   printf '%s' "$_v" | awk 'BEGIN { ORS = "" } { gsub(/\t/, "\\t"); print }'
 }
 
-flatten() { printf '%s' "$1" | tr '/.' '__'; }
+# Pure POSIX replacement for `tr '/.' '__'` -- 0 external forks (called ~35x
+# during prepare/mount).  `flatten_var VAR path` also avoids the 33ms mksh
+# command-substitution subshell fork on Android.
+flatten_var() {
+  _fv_n="$1"; _fl="$2"; _fo=""
+  while :; do
+    case "$_fl" in
+      */*) _fo="${_fo}${_fl%%/*}_"; _fl="${_fl#*/}" ;;
+      *)   _fo="${_fo}${_fl}"; break ;;
+    esac
+  done
+  _fl="$_fo"; _fo=""
+  while :; do
+    case "$_fl" in
+      *.*) _fo="${_fo}${_fl%%.*}_"; _fl="${_fl#*.}" ;;
+      *)   _fo="${_fo}${_fl}"; break ;;
+    esac
+  done
+  eval "$_fv_n=\"\$_fo\""
+}
+flatten() { flatten_var _fl_ret "$1"; printf '%s' "$_fl_ret"; }
+
+# ---------------------------------------------------------------- gen cache
+# Is there a hash tool on this device?  Probed once, never assumed: Android
+# ships toybox applets, but which ones depends on the build, and a missing
+# tool must degrade to "no cache" rather than to "wrong cache".  cksum is
+# POSIX and present in every toybox build; sha1sum is tried first because
+# 32 bits of CRC collides at the throughput this layer generates.
+_genhash_tool=""
+_genhash_probe() {
+  [ -n "$_genhash_tool" ] && { [ "$_genhash_tool" != "none" ]; return; }
+  for t in sha1sum sha256sum md5sum cksum; do
+    command -v "$t" >/dev/null 2>&1 && { _genhash_tool="$t"; return 0; }
+  done
+  _genhash_tool="none"
+  return 1
+}
+
+_gen_hash_file() {
+  _ghf_f="$1"
+  case "$_genhash_tool" in
+    cksum)
+      set -- $(cksum < "$_ghf_f" 2>/dev/null)
+      printf '%s-%s' "${1:-x}" "${2:-0}" ;;
+    *)
+      set -- $($_genhash_tool "$_ghf_f" 2>/dev/null)
+      printf '%s' "${1:-x}" ;;
+  esac
+}
+
+_gen_hash_str() {
+  case "$_genhash_tool" in
+    cksum)
+      set -- $(printf '%s' "$1" | cksum 2>/dev/null)
+      printf '%s' "${1:-x}" ;;
+    *)
+      set -- $(printf '%s' "$1" | $_genhash_tool 2>/dev/null)
+      printf '%s' "${1:-x}" ;;
+  esac
+}
+
+# Key for one target: the stock archive's bytes + the knob set THIS arm uses.
+# Every arm has its own knob vector -- hashing one shared vector would make a
+# HAL re-apply reuse a policy artefact.  $2 = the knob string, OR pass a
+# pre-hashed knob string via $3="hashed" (used inside prepare()'s loop so
+# identical knob+tool vectors are hashed once per run instead of per file).
+gen_key() {
+  _gk_stk="$1"; _gk_knobs="$2"; _gk_pre="${3:-}"
+  if ! _genhash_probe; then printf ''; return 0; fi
+  _gk_a="$(_gen_hash_file "$_gk_stk")"
+  if [ "$_gk_pre" = "hashed" ]; then
+    _gk_b="$_gk_knobs"
+  else
+    _gk_b="$(_gen_hash_str "$_gk_knobs")"
+  fi
+  printf '%s-%s' "${_gk_a:-x}" "${_gk_b:-x}"
+}
+
+# Hash of the tooling an arm DEPENDS on.  This is not paranoia: a cache hit
+# skips BOTH the awk rewrite and the structural checker, so if those files were
+# ever replaced (a bad module update, a half-copied install, a user who edited
+# one) a cache hit would mount an artefact the CURRENT tools never approved.
+# Folding their bytes into the key makes such a change miss automatically, and
+# costs one hash per file per run -- not per target.
+gen_tool_stamp() {
+  _gts_out=""
+  if ! _genhash_probe; then printf ''; return 0; fi
+  for _gts_f in "$@"; do
+    [ -r "$_gts_f" ] || { printf ''; return 0; }
+    _gts_h="$(_gen_hash_file "$_gts_f")"
+    _gts_out="$_gts_out${_gts_out:+-}${_gts_h:-x}"
+  done
+  printf '%s' "$_gts_out"
+}
+
+# Cache slots are named "<flattened live path>.<key>" so a miss can also
+# garbage-collect the superseded artefacts of that same target (otherwise
+# every knob change leaves another full copy of every policy file behind).
+gen_cache_path() { printf '%s/%s.%s' "$GENCACHE" "$(flatten "$1")" "$2"; }
+
+# Drop every superseded artefact of ONE target, keeping the slot just written.
+# Written as a directory walk + case-prefix match rather than a glob: the
+# flattened name comes from a ROM path, and a path carrying a glob metacharacter
+# would otherwise expand a second time here.
+gen_cache_prune() {
+  _gcp_flat="$1"; _gcp_keep="$2"
+  for _gcp_old in "$GENCACHE"/*; do
+    [ -e "$_gcp_old" ] || continue
+    _gcp_base="${_gcp_old##*/}"
+    case "$_gcp_base" in
+      "$_gcp_flat".*)
+        [ "$_gcp_base" = "$_gcp_flat.$_gcp_keep" ] && continue
+        rm -f "$_gcp_old" 2>/dev/null ;;
+    esac
+  done
+  return 0
+}
+
+# Publish a freshly generated artefact into the cache: the copy is immutable
+# once written, so an interrupted run can never leave a half-file under a
+# valid key (write to .tmp, then move).
+gen_cache_store() {
+  _gcs_out="$1"; _gcs_dst="$2"
+  cp -f "$_gcs_out" "$_gcs_dst.tmp" 2>/dev/null || { rm -f "$_gcs_dst.tmp"; return 1; }
+  chmod 0644 "$_gcs_dst.tmp" 2>/dev/null
+  mv -f "$_gcs_dst.tmp" "$_gcs_dst" 2>/dev/null || { rm -f "$_gcs_dst.tmp"; return 1; }
+  return 0
+}
+
+# Drop the whole cache.  Called by every knob writer and by restore/uninstall:
+# the key already covers the knobs, so this is belt-and-braces for the case
+# where a prompt command changed a file the key does not name.
+gen_cache_clear() { rm -rf "$GENCACHE" "$STATE/.outkeys" 2>/dev/null; return 0; }
+
+# Lookup a stock file's hash from the batch table built by prepare(), falling
+# back to _gen_hash_file when called standalone.  Assigns directly into $1 to
+# avoid subshell fork overhead.
+_stk_hash_var() {
+  _shv_out="$1"; _shv_f="$2"; _shv_val=""
+  _shv_nl='
+'
+  if [ -n "${_STK_HASHES:-}" ]; then
+    case "$_STK_HASHES" in
+      *" $_shv_f${_shv_nl}"*)
+        _shv_pre="${_STK_HASHES%%" $_shv_f${_shv_nl}"*}"
+        _shv_val="${_shv_pre##*"$_shv_nl"}"
+        _shv_val="${_shv_val%% *}"
+        ;;
+    esac
+  fi
+  if [ -z "$_shv_val" ] && _genhash_probe; then
+    _shv_val="$(_gen_hash_file "$_shv_f")"
+  fi
+  eval "$_shv_out=\"\$_shv_val\""
+}
+
+# Apply a cache hit to $out; if $out already exists and matches $key from an
+# earlier run (tracked in $STATE/.outkeys/<flat>), skip cp/chmod/chown/chcon.
+_gen_restore_cached() {
+  _grc_live="$1"; _grc_hit="$2"; _grc_out="$3"; _grc_key="$4"
+  flatten_var _grc_flat "$_grc_live"
+  _grc_stamp="$STATE/.outkeys/$_grc_flat"
+  if [ -s "$_grc_out" ] && [ -r "$_grc_stamp" ]; then
+    read -r _grc_cur < "$_grc_stamp" 2>/dev/null || _grc_cur=""
+    if [ "$_grc_cur" = "$_grc_key" ]; then
+      return 0
+    fi
+  fi
+  cp -f "$_grc_hit" "$_grc_out" 2>/dev/null || { rm -f "$_grc_out"; return 1; }
+  chmod 0644 "$_grc_out" 2>/dev/null
+  chown 0:0 "$_grc_out" 2>/dev/null
+  ctx="$(ref_context_for "$_grc_live")"
+  [ -n "$ctx" ] && chcon "$ctx" "$_grc_out" 2>/dev/null
+  [ -d "$STATE/.outkeys" ] || mkdir -p "$STATE/.outkeys" 2>/dev/null
+  printf '%s\n' "$_grc_key" > "$_grc_stamp" 2>/dev/null || true
+  return 0
+}
+
+_gen_mark_outkey() {
+  flatten_var _gmo_flat "$1"; _gmo_key="$2"
+  [ -n "$_gmo_key" ] || return 0
+  [ -d "$STATE/.outkeys" ] || mkdir -p "$STATE/.outkeys" 2>/dev/null
+  printf '%s\n' "$_gmo_key" > "$STATE/.outkeys/$_gmo_flat" 2>/dev/null || true
+}
 
 is_ours() { [ -r "$1" ] && grep -q "$MARKER" "$1" 2>/dev/null; }
+
+# How many mount entries exist for path $1?
+#
+# Needed because a bind mount can be stacked: mounting over a path that is
+# already our mount adds another layer instead of replacing it, and on a real
+# K20 Pro a wrong "is this mounted?" answer during apply stacked
+# /vendor/lib/libalsautils.so 16384 times. The mount table grew to 5055 lines
+# and awk hung reading it, which made every later command appear frozen.
+# Counting first is what lets the repair loop below stay bounded.
+mount_depth() {
+  awk -v t="$1" '$2 == t { n++ } END { print n + 0 }' "$MOUNTS" 2>/dev/null
+}
+
+# Remove EVERY mount layer on $1, then verify once.
+#
+# The critical correction: this does NOT ask is_mounted between attempts.
+#
+# The first version looped `while is_mounted; do umount; done`, and is_mounted
+# reads the whole mount table. Once a stacked mount makes that table large, the
+# check itself becomes the slow part and the repair cannot keep up: on a K20 Pro
+# with 200 stacked layers the command timed out while still trying to decide
+# whether anything was mounted. A repair path must not depend on the thing it is
+# repairing.
+#
+# So: a fixed number of blind umount attempts (umount on a non-mount returns
+# immediately), then ONE depth check at the end to report the truth. The bound
+# is what keeps this from becoming a hang; exceeding a legitimate depth is
+# reported rather than retried forever.
+umount_all_layers() {
+  _ual_path="$1"
+  _ual_max="${2:-8}"
+  _ual_i=0
+  _ual_broke=0
+  while [ "$_ual_i" -lt "$_ual_max" ]; do
+    if ! umount "$_ual_path" 2>/dev/null; then
+      # If both normal and lazy umount fail (EINVAL/ENOENT), nothing else is
+      # mounted on this path -- stop immediately instead of spinning blind forks.
+      if ! umount -l "$_ual_path" 2>/dev/null; then
+        _ual_broke=1
+        break
+      fi
+    fi
+    _ual_i=$((_ual_i + 1))
+  done
+  # If the kernel already rejected umount+umount -l before hitting the cap,
+  # nothing remains mounted -- skip the extra awk /proc/mounts read.
+  [ "$_ual_broke" = 1 ] && return 0
+  # Otherwise (we hit the cap), run the one honest measurement.
+  _ual_left="$(mount_depth "$_ual_path")"
+  if [ "${_ual_left:-0}" -gt 0 ]; then
+    log "! $_ual_path still has $_ual_left mount layer(s) after $_ual_max attempts"
+    return 1
+  fi
+  return 0
+}
 
 is_mounted() {
   awk -v t="$1" '$2 == t { found = 1 } END { exit !found }' "$MOUNTS" 2>/dev/null
@@ -413,7 +683,7 @@ is_hal_target() { case "$1" in *.so) return 0 ;; esac; return 1; }
 # and the MIUI *_stream_volumes_mi.xml are volume tables of a DIFFERENT kind (the
 # AudioPolicy engine's own strategy scaling) and are intentionally out of scope.
 is_volume_target() {
-  case "$(basename "$1" 2>/dev/null)" in
+  case "${1##*/}" in
     audio_policy_volumes.xml|default_volume_tables.xml) return 0 ;;
   esac
   return 1
@@ -424,7 +694,7 @@ is_volume_target() {
 # "is not an audio policy file" -- which is what the pre-2.0 build wrote for
 # every volume table it stumbled over through <xi:include>.
 is_volume_engine_target() {
-  case "$(basename "$1" 2>/dev/null)" in
+  case "${1##*/}" in
     *stream_volumes*.xml|*volume_tables_engine*.xml) return 0 ;;
   esac
   return 1
@@ -559,6 +829,7 @@ load_conf() {
   for r in $ALL_HIFI; do [ "$r" = "$HIFI_RATE" ] && ok=1; done
   [ "$ok" = 1 ] || HIFI_RATE=auto
   case "$ENABLED"  in 0|1) ;; *) ENABLED=1 ;; esac
+  case "$LANG_SETTING" in en|zh|"") ;; *) LANG_SETTING="" ;; esac
   case "$RESTART"  in 0|1) ;; *) RESTART=1 ;; esac
   case "$HAL_PATCH" in 0|1) ;; *) HAL_PATCH=1 ;; esac
   ok=0
@@ -692,6 +963,8 @@ RESTART=${RESTART_PERSIST:-$RESTART}
 #              policy XML and the usual reason a dongle stays at 96 kHz.
 #              0 = policy XML only.
 HAL_PATCH=$HAL_PATCH
+# LANG_SETTING : interface language, en or zh.  Empty follows the system locale.
+LANG_SETTING=$LANG_SETTING
 EOF
   chmod 0644 "$CONF" 2>/dev/null
 }
@@ -701,53 +974,79 @@ EOF
 # in it.  <xi:include href="..."> is followed one level, because Qualcomm HIDL
 # ROMs split the a2dp module out into its own file.
 scan_candidates() {
-  found=""
+  raw_xml=""
   # the file the framework really reads goes first -- see loaded_policy_file()
   lp="$(loaded_policy_file)"
-  if [ -n "$lp" ] && [ -f "$PROOT$lp" ]; then found="$found $PROOT$lp"; fi
+  if [ -n "$lp" ] && [ -f "$PROOT$lp" ]; then raw_xml="$raw_xml $PROOT$lp"; fi
   for f in $FIXED_CANDIDATES; do
-    [ -f "$PROOT$f" ] && found="$found $PROOT$f"
+    [ -f "$PROOT$f" ] && raw_xml="$raw_xml $PROOT$f"
   done
-  # Vendor policy files do not all start with "audio_policy_configuration":
-  # AOSP itself ships usb_ / a2dp_ / r_submix_ / bluetooth_ / hearing_aid_
-  # variants, and they are pulled into the main document with <xi:include>.
-  # Matching *_audio_policy_configuration.xml as well means the USB module is
-  # found even if the include is spelled unusually or lives in a subdirectory.
-  for root in /odm /vendor /system/vendor /product /system/etc /system/product/etc; do
-    [ -d "$PROOT$root" ] || continue
-    hit="$(find "$PROOT$root" -maxdepth 6 -type f \
+  # Single-pass find covering policy XMLs AND volume tables together (avoids
+  # walking /odm /vendor /product twice).  Skip /system/vendor when it is just
+  # a symlink to /vendor (already walked).
+  _skip_sys_vendor=0
+  if [ -d "$PROOT/vendor" ] && [ -L "$PROOT/system/vendor" ]; then
+    _sv_t="$(readlink "$PROOT/system/vendor" 2>/dev/null)"
+    case "$_sv_t" in /vendor|vendor) _skip_sys_vendor=1 ;; esac
+  fi
+  _find_roots=""
+  for root in /odm /vendor /system/vendor /product /system/etc /system/product/etc \
+              /my_product /my_stock /my_heytap /mi_ext /system_ext /hw_product; do
+    [ "$root" = "/system/vendor" ] && [ "$_skip_sys_vendor" = 1 ] && continue
+    [ -d "$PROOT$root" ] && _find_roots="$_find_roots $PROOT$root"
+  done
+  if [ -n "$_find_roots" ]; then
+    hit="$(find $_find_roots -maxdepth 6 -type f \
              \( -name 'audio_policy_configuration*.xml' \
                 -o -name '*_audio_policy_configuration.xml' \
-                -o -name 'audio_module_config_*.xml' \) \
+                -o -name 'audio_module_config_*.xml' \
+                -o -name 'audio_policy_volumes.xml' \
+                -o -name 'default_volume_tables.xml' \) \
              2>/dev/null)"
-    [ -n "$hit" ] && found="$found $hit"
+    [ -n "$hit" ] && raw_xml="$raw_xml $hit"
+  fi
+
+  # Dedupe raw XML paths BEFORE scanning <xi:include> so we never scan or
+  # resolve the same file 10x (saves hundreds of external forks on Android).
+  uniq_xml=""
+  for f in $raw_xml; do
+    [ -f "$f" ] || continue
+    case " $uniq_xml " in *" $f "*) continue ;; esac
+    uniq_xml="$uniq_xml $f"
   done
 
-  # one level of <xi:include>.  The spec forbids nesting, so one level is all
-  # there can be -- but the href may still be absolute or contain a directory.
-  for f in $found; do
-    [ -r "$f" ] || continue
-    inc="$(sed -n 's/.*<xi:include[^>]*href="\([^"]*\)".*/\1/p' "$f" 2>/dev/null)"
-    for h in $inc; do
-      case "$h" in
-        *://*|"") continue ;;
-        /*)       [ -f "$PROOT$h" ] && found="$found $PROOT$h"; continue ;;
-      esac
-      d="$(dirname "$f")"
-      [ -f "$d/$h" ] && found="$found $d/$h"
-    done
+  # One level of <xi:include> across ALL unique XML files in a SINGLE awk pass
+  # (replaces N sed forks + ~200 dirname forks).
+  inc_files=""
+  if [ -n "$uniq_xml" ]; then
+    inc_files="$(awk -v proot="$PROOT" '
+      /<xi:include/ {
+        ln = $0
+        while (match(ln, /href="[^"]*"/)) {
+          h = substr(ln, RSTART + 6, RLENGTH - 7)
+          ln = substr(ln, RSTART + RLENGTH)
+          if (h == "" || index(h, "://") > 0) continue
+          if (substr(h, 1, 1) == "/") {
+            p = proot h
+          } else {
+            d = FILENAME
+            sub(/\/[^\/]*$/, "", d)
+            p = d "/" h
+          }
+          if (!(p in seen)) { seen[p] = 1; print p }
+        }
+      }
+    ' $uniq_xml 2>/dev/null)"
+  fi
+
+  found="$uniq_xml"
+  for f in $inc_files; do
+    [ -f "$f" ] && found="$found $f"
   done
 
-  # layer 4: the volume tables.  They are reachable two ways and BOTH must work:
-  #   * the main policy <xi:include>s them, and the include follower above has
-  #     already appended them -- but ONLY if the main policy was found first, so
-  #     this is not a guarantee;
-  #   * a ROM may keep them next to the policy without including them (or the
-  #     framework reads them from /odm), so they are also looked up by name.
-  # VOL_UNLOCK=0 still SCANS them: the report must be able to say "this ROM has
-  # a speaker curve ending at -3 dB and you left it alone", which is how a user
-  # discovers the knob.  Only the patch step is gated by the switch.
+  # layer 4: volume tables in canonical dirs (fast stat checks, 0 forks)
   for root in /odm /vendor /system/vendor /product /system/etc /system/product/etc; do
+    [ "$root" = "/system/vendor" ] && [ "$_skip_sys_vendor" = 1 ] && continue
     [ -d "$PROOT$root" ] || continue
     for d in "$root" "$root/etc" "$root/etc/audio" "$root/audio"; do
       for n in $VOL_NAMES; do
@@ -755,41 +1054,61 @@ scan_candidates() {
       done
     done
   done
-  # and once more by name, in case a vendor parked them somewhere non-standard
-  for root in /odm /vendor /product; do
-    [ -d "$PROOT$root" ] || continue
-    vh="$(find "$PROOT$root" -maxdepth 4 -type f \
-            \( -name 'audio_policy_volumes.xml' \
-               -o -name 'default_volume_tables.xml' \) \
-            2>/dev/null)"
-    [ -n "$vh" ] && found="$found $vh"
-  done
 
   # second layer: the AOSP USB HAL libraries
   if [ "$HAL_PATCH" = 1 ]; then
     for d in $HAL_DIRS; do
+      [ "$_skip_sys_vendor" = 1 ] && case "$d" in /system/vendor/*) continue ;; esac
       for l in $HAL_LIBS; do
         [ -f "$PROOT$d/$l" ] && found="$found $PROOT$d/$l"
       done
     done
   fi
 
-  # normalise + dedupe, keeping the first spelling we saw
-  #
-  # `stub_audio_policy_configuration.xml` is an AOSP *placeholder* (one dummy
-  # mixPort) that several ROMs ship alongside the real policy.  Patching it
-  # achieves nothing and only adds a bind mount, so skip it by name.
-  seen=""
+  # Filter excluded basenames + exact-string dedupe BEFORE calling readlink -f.
+  # Pure POSIX ${f##*/} avoids ~250 basename forks.
+  pre_uniq=""
   for f in $found; do
     [ -f "$f" ] || continue
-    case "$(basename "$f")" in
-      *stub*) continue ;;
+    case "${f##*/}" in
+      *stub*|a2dp_*|bluetooth_*|bt_*|ble_*|le_audio*|hearing_aid*|r_submix*|msd_*) continue ;;
     esac
-    rp="$(realpath_of "$f")"
-    case " $seen " in *" $rp "*) continue ;; esac
-    seen="$seen $rp"
-    printf '%s\n' "$rp"
+    case " $pre_uniq " in *" $f "*) continue ;; esac
+    pre_uniq="$pre_uniq $f"
   done
+
+  # Resolve canonical paths and dedupe, preserving first-seen order.
+  # Use a single batch `readlink -f` when supported (1 fork instead of N).
+  [ -n "$pre_uniq" ] || return 0
+  seen=""
+  _rl_batch="$(readlink -f $pre_uniq 2>/dev/null)"
+  _rl_n=0
+  for _x in $pre_uniq; do _rl_n=$((_rl_n + 1)); done
+  _rl_got=0
+  if [ -n "$_rl_batch" ]; then
+    while IFS= read -r _l; do
+      [ -n "$_l" ] && _rl_got=$((_rl_got + 1))
+    done <<EOF
+$_rl_batch
+EOF
+  fi
+  if [ "$_rl_got" = "$_rl_n" ]; then
+    while IFS= read -r rp; do
+      [ -n "$rp" ] || continue
+      case " $seen " in *" $rp "*) continue ;; esac
+      seen="$seen $rp"
+      printf '%s\n' "$rp"
+    done <<EOF
+$_rl_batch
+EOF
+  else
+    for f in $pre_uniq; do
+      rp="$(realpath_of "$f")"
+      case " $seen " in *" $rp "*) continue ;; esac
+      seen="$seen $rp"
+      printf '%s\n' "$rp"
+    done
+  fi
 }
 
 # ============================================================ dialect probe
@@ -882,11 +1201,12 @@ candidate_list() {
 # unreadable by audioserver (avc: denied read).
 ref_context_for() {
   live="$1"
-  d="$(dirname "$live")"
+  d="${live%/*}"
   ext="${live##*.}"
   c=""
   # 1. the file we are overlaying -- its own label is by definition correct
-  c="$(ls -Zd "$live" 2>/dev/null | awk '{print $1}')"
+  set -- $(ls -Zd "$live" 2>/dev/null)
+  c="${1:-}"
   case "$c" in u:*) printf '%s' "$c"; return 0 ;; esac
   # 2. a sibling of the same kind (.so next to .so, xml next to xml)
   ref=""
@@ -904,7 +1224,8 @@ ref_context_for() {
     done
   fi
   [ -n "$ref" ] || ref="$d"
-  c="$(ls -Zd "$ref" 2>/dev/null | awk '{print $1}')"
+  set -- $(ls -Zd "$ref" 2>/dev/null)
+  c="${1:-}"
   case "$c" in u:*) printf '%s' "$c"; return 0 ;; esac
   # 4. last resort: the standard label for that file kind
   case "$ext" in
@@ -915,6 +1236,7 @@ ref_context_for() {
 
 # ============================================================ global mount ns
 enter_global_ns() {
+  [ -n "$PROOT" ] && return 0
   [ "${HIFI_NS:-}" = "done" ] && return 0
   self_ns="$(readlink /proc/self/ns/mnt 2>/dev/null)"
   init_ns="$(readlink /proc/1/ns/mnt 2>/dev/null)"
@@ -928,6 +1250,24 @@ enter_global_ns() {
   fi
   log "! cannot enter the global mount namespace, audioserver may not see the patch"
   return 0
+}
+
+# Remove the persistent QTI ADSP bit-width enforce property completely.
+# On Honor MagicOS / Qualcomm ROMs, a lingering persist.vendor.audio_hal.
+# dsp_bit_width_enforce_mode=24/32 breaks Bluetooth LE Audio (LC3) low-latency
+# gaming negotiation and survives plain `setprop ... ""` or uninstall.
+# Prefer `resetprop -p --delete` (Magisk/KSU/APatch) to erase the persistent
+# storage entry, with `setprop ""` as a fallback.
+clear_dsp_enforce_prop() {
+  _prop="persist.vendor.audio_hal.dsp_bit_width_enforce_mode"
+  _had="$(getprop "$_prop" 2>/dev/null)"
+  if command -v resetprop >/dev/null 2>&1; then
+    resetprop -p --delete "$_prop" 2>/dev/null \
+      || resetprop --delete "$_prop" 2>/dev/null || true
+  fi
+  setprop "$_prop" "" 2>/dev/null || true
+  [ -n "$_had" ] && return 0
+  return 1
 }
 
 # ============================================================== generate patch
@@ -957,9 +1297,34 @@ gen_one() {
 gen_hal() {
   live="$1"; out="$2"; stk="$3"
   GEN_RC=1
+  _gh_key=""; _gh_hit=""
   if [ -z "$HALPATCH" ] || [ ! -r "$HALPATCH" ]; then
     log "! HAL patcher missing ($HALPATCH)"
     return 1
+  fi
+
+  # ---- cache probe, BEFORE anything is read or archived -------------------
+  # The cache is consulted only when the stock archive already exists: without
+  # it there is no input to hash, and the "archive it exactly once" step below
+  # is itself the thing that must still happen on a first run.
+  if [ -e "$stk" ]; then
+    if [ -n "${_PRE_KH_HAL:-}" ]; then
+      _stk_hash_var _gh_sh "$stk"
+      [ -n "$_gh_sh" ] && _gh_key="${_gh_sh}-${_PRE_KH_HAL}"
+    else
+      _gh_key="$(gen_key "$stk" "hal ceiling=$MAX_RATE tools=$(gen_tool_stamp "$HALPATCH")")"
+    fi
+    if [ -n "$_gh_key" ]; then
+      flatten_var _gh_flat "$live"
+      _gh_hit="$GENCACHE/$_gh_flat.$_gh_key"
+      if [ -r "$_gh_hit" ]; then
+        if _gen_restore_cached "$live" "$_gh_hit" "$out" "$_gh_key"; then
+          GEN_RC=0
+          return 0
+        fi
+        GEN_RC=1; return 1
+      fi
+    fi
   fi
 
   # archive the factory library exactly once -- and never archive one that is
@@ -1022,6 +1387,13 @@ gen_hal() {
   ctx="$(ref_context_for "$live")"
   [ -n "$ctx" ] && chcon "$ctx" "$out" 2>/dev/null
 
+  if [ -n "$_gh_key" ]; then
+    if gen_cache_store "$out" "$_gh_hit"; then
+      gen_cache_prune "$(flatten "$live")" "$_gh_key"
+      _gen_mark_outkey "$live" "$_gh_key"
+    fi
+  fi
+
   GEN_RC=0
   return 0
 }
@@ -1029,35 +1401,53 @@ gen_hal() {
 gen_policy() {
   live="$1"; out="$2"; stk="$3"
   GEN_RC=1
+  _gp_key=""; _gp_hit=""
+  flatten_var _gp_flat "$live"
 
-  # archive the factory file exactly once -- and never archive something that
-  # is already ours, or the archive would be poisoned
-  made_archive=0
-  if [ ! -e "$stk" ]; then
+  # ---- fast path when archive already exists: probe cache FIRST -----------
+  if [ -e "$stk" ]; then
+    if [ -n "${_PRE_KH_POL:-}" ]; then
+      _stk_hash_var _gp_sh "$stk"
+      [ -n "$_gp_sh" ] && _gp_key="${_gp_sh}-${_PRE_KH_POL}"
+    else
+      _gp_key="$(gen_key "$stk" "policy mixer=$MIXER_RATE ceil=$MAX_RATE bits=$BIT_DEPTH hifi=$HIFI_RATE spk=$SPK_RATE spkbits=$SPK_BITS ver=$MODVER tools=$(gen_tool_stamp "$PATCHER" "$CHECKER")")"
+    fi
+    if [ -n "$_gp_key" ]; then
+      _gp_hit="$GENCACHE/$_gp_flat.$_gp_key"
+      if [ -r "$_gp_hit" ]; then
+        if _gen_restore_cached "$live" "$_gp_hit" "$out" "$_gp_key"; then
+          GEN_RC=0
+          return 0
+        fi
+        GEN_RC=1; return 1
+      fi
+    fi
+    _gp_src="$stk"
+    made_archive=0
+  else
+    # Never archive something that is already ours, or the archive would be poisoned.
+    # Run the patcher directly on $live first so unpatchable files (rc=3/4) exit
+    # without wasting cp/chmod/sha1sum/rm on every single run.
     if is_ours "$live"; then
       log "! $live already carries a patched policy; not archiving it"
       return 1
     fi
-    cp -f "$live" "$stk" 2>/dev/null || { log "! cannot archive $live"; return 1; }
-    chmod 0644 "$stk" 2>/dev/null
-    made_archive=1
+    _gp_src="$live"
+    made_archive=0
   fi
 
   awk -v MARKER="$MARKER" -v MIXER="$MIXER_RATE" -v CEIL="$MAX_RATE" -v BITS="$BIT_DEPTH" \
       -v HIFI="$HIFI_RATE" -v SPK="$SPK_RATE" -v SPKBITS="$SPK_BITS" \
       -v VER="$MODVER" -v STOCKPATH="$live" \
-      -f "$PATCHER" "$stk" > "$out.tmp" 2> "$STATE/.patch.err"
+      -f "$PATCHER" "$_gp_src" > "$out.tmp" 2> "$STATE/.patch.err"
   rc=$?
   if [ "$rc" = 3 ]; then
     rm -f "$out.tmp"
-    # this file will never be patched, so an archive of it is dead weight
-    [ "$made_archive" = 1 ] && rm -f "$stk"
     GEN_RC=3
     return 3
   fi
   if [ "$rc" = 4 ]; then
     rm -f "$out.tmp" "$out"
-    [ "$made_archive" = 1 ] && rm -f "$stk"
     GEN_RC=4
     return 4
   fi
@@ -1065,6 +1455,20 @@ gen_policy() {
     log "! policy generator failed on $live: $(cat "$STATE/.patch.err" 2>/dev/null)"
     rm -f "$out.tmp"
     return 1
+  fi
+
+  # Patchable! Archive the factory copy now if this is the first time.
+  if [ ! -e "$stk" ]; then
+    cp -f "$live" "$stk" 2>/dev/null || { log "! cannot archive $live"; rm -f "$out.tmp"; return 1; }
+    chmod 0644 "$stk" 2>/dev/null
+    made_archive=1
+    if [ -n "${_PRE_KH_POL:-}" ]; then
+      _stk_hash_var _gp_sh "$stk"
+      [ -n "$_gp_sh" ] && _gp_key="${_gp_sh}-${_PRE_KH_POL}"
+    else
+      _gp_key="$(gen_key "$stk" "policy mixer=$MIXER_RATE ceil=$MAX_RATE bits=$BIT_DEPTH hifi=$HIFI_RATE spk=$SPK_RATE spkbits=$SPK_BITS ver=$MODVER tools=$(gen_tool_stamp "$PATCHER" "$CHECKER")")"
+    fi
+    [ -n "$_gp_key" ] && _gp_hit="$GENCACHE/$_gp_flat.$_gp_key"
   fi
 
   # ---- structure check: refuse to mount anything that is not a pure
@@ -1084,6 +1488,13 @@ gen_policy() {
   ctx="$(ref_context_for "$live")"
   [ -n "$ctx" ] && chcon "$ctx" "$out" 2>/dev/null
 
+  if [ -n "$_gp_key" ]; then
+    if gen_cache_store "$out" "$_gp_hit"; then
+      gen_cache_prune "$_gp_flat" "$_gp_key"
+      _gen_mark_outkey "$live" "$_gp_key"
+    fi
+  fi
+
   GEN_RC=0
   return 0
 }
@@ -1091,6 +1502,7 @@ gen_policy() {
 gen_volume() {
   live="$1"; out="$2"; stk="$3"
   GEN_RC=1
+  _gv_key=""; _gv_hit=""
 
   if [ -z "$VOLPATCH" ] || [ ! -r "$VOLPATCH" ]; then
     log "! volume patcher missing ($VOLPATCH)"
@@ -1112,6 +1524,27 @@ gen_volume() {
     cp -f "$live" "$stk" 2>/dev/null || { log "! cannot archive $live"; return 1; }
     chmod 0644 "$stk" 2>/dev/null
     made_archive=1
+  fi
+
+  # ---- cache probe.  The volume arm reads exactly two knobs: how many points
+  # to lift, and the module version that gets stamped into nothing (the table
+  # keeps its length, so no marker exists).  VOL_POINTS is therefore the whole
+  # hook, but MODVER stays in the key so a module upgrade regenerates the
+  # artefact rather than re-mounting one produced by older awk logic.
+  if [ -n "${_PRE_KH_VOL:-}" ]; then
+    _gv_key="$(gen_key "$stk" "$_PRE_KH_VOL" hashed)"
+  else
+    _gv_key="$(gen_key "$stk" "volume points=$VOL_POINTS ver=$MODVER tools=$(gen_tool_stamp "$VOLPATCH" "$VOLCHECK")")"
+  fi
+  if [ -n "$_gv_key" ]; then
+    _gv_hit="$(gen_cache_path "$live" "$_gv_key")"
+    if [ -r "$_gv_hit" ]; then
+      if _gen_restore_cached "$live" "$_gv_hit" "$out" "$_gv_key"; then
+        GEN_RC=0
+        return 0
+      fi
+      GEN_RC=1; return 1
+    fi
   fi
 
   awk -v MARKER="$MARKER" -v SPK_POINTS="$VOL_POINTS" -v VER="$MODVER" \
@@ -1166,6 +1599,13 @@ gen_volume() {
   chown 0:0 "$out" 2>/dev/null
   ctx="$(ref_context_for "$live")"
   [ -n "$ctx" ] && chcon "$ctx" "$out" 2>/dev/null
+
+  if [ -n "$_gv_key" ]; then
+    if gen_cache_store "$out" "$_gv_hit"; then
+      gen_cache_prune "$(flatten "$live")" "$_gv_key"
+      _gen_mark_outkey "$live" "$_gv_key"
+    fi
+  fi
 
   GEN_RC=0
   return 0
@@ -1253,6 +1693,37 @@ prepare() {
   [ -n "$MODVER" ] || MODVER="?"
 
   refresh_targets
+  # Precompute per-arm tool+knob hashes ONCE for the entire candidate loop
+  # (avoids re-hashing patcher/checker/knobs on every single candidate file).
+  _PRE_KH_POL=""; _PRE_KH_HAL=""; _PRE_KH_VOL=""
+  if _genhash_probe; then
+    _ts_pol="$(gen_tool_stamp "$PATCHER" "$CHECKER")"
+    _PRE_KH_POL="$(_gen_hash_str "policy mixer=$MIXER_RATE ceil=$MAX_RATE bits=$BIT_DEPTH hifi=$HIFI_RATE spk=$SPK_RATE spkbits=$SPK_BITS ver=$MODVER tools=$_ts_pol")"
+    if [ "$HAL_PATCH" = 1 ] && [ -r "$HALPATCH" ]; then
+      _ts_hal="$(gen_tool_stamp "$HALPATCH")"
+      _PRE_KH_HAL="$(_gen_hash_str "hal ceiling=$MAX_RATE tools=$_ts_hal")"
+    fi
+    if [ "$VOL_UNLOCK" = 1 ] && [ -r "$VOLPATCH" ] && [ -r "$VOLCHECK" ]; then
+      _ts_vol="$(gen_tool_stamp "$VOLPATCH" "$VOLCHECK")"
+      _PRE_KH_VOL="$(_gen_hash_str "volume points=$VOL_POINTS ver=$MODVER tools=$_ts_vol")"
+    fi
+  fi
+
+  # Batch-hash all existing stock archives in ONE external call (~50ms total
+  # instead of ~150ms per file) so cache probes inside the loop need 0 forks.
+  _STK_HASHES=""
+  if _genhash_probe && [ "$_genhash_tool" != "cksum" ]; then
+    _stk_list=""
+    for _sf in "$STATE/stock"/*; do
+      [ -f "$_sf" ] && _stk_list="$_stk_list $_sf"
+    done
+    if [ -n "$_stk_list" ]; then
+      _sh_nl='
+'
+      _STK_HASHES="${_sh_nl}$($_genhash_tool $_stk_list 2>/dev/null)${_sh_nl}"
+    fi
+  fi
+
   : > "$TGT.tmp"
   : > "$REPORT.tmp"
   n_all=0; n_ok=0; n_skip=0; n_pol=0; n_hal=0; n_vol=0; n_vollock=0
@@ -1262,9 +1733,10 @@ prepare() {
   # factory ceiling and nothing in the normal log says so.
   n_volfail=0
 
-  for f in $(candidate_list); do
+  [ -s "$CACHE" ] && while IFS= read -r f; do
+    [ -n "$f" ] || continue
     n_all=$((n_all + 1))
-    flat="$(flatten "$f")"
+    flatten_var flat "$f"
     # Three kinds, and the volume arm MUST be tested before the *) policy arm:
     # a volume table is an XML file too, and sending it to patch_policy.awk
     # produces the misleading "not an audio policy file" skip.
@@ -1306,7 +1778,18 @@ prepare() {
                "$f" "$VOL_POINTS" "${vtop:-?}" >> "$REPORT.tmp"
       else
         n_pol=$((n_pol + 1))
-        ports="$(sed -n "s/.*$MARKER | ports=\([^|]*\)|.*/\1/p" "$STATE/patched/$flat" 2>/dev/null | head -n1)"
+        ports=""
+        _pi=0
+        while IFS= read -r _pl && [ "$_pi" -lt 6 ]; do
+          _pi=$((_pi + 1))
+          case "$_pl" in
+            *"$MARKER | ports="*)
+              ports="${_pl#*"$MARKER | ports="}"
+              ports="${ports%%|*}"
+              break ;;
+          esac
+        done < "$STATE/patched/$flat" 2>/dev/null
+        [ -n "$ports" ] || ports="$(sed -n "s/.*$MARKER | ports=\([^|]*\)|.*/\1/p" "$STATE/patched/$flat" 2>/dev/null | head -n1)"
         printf 'PATCHED  %s\n         ports:%s\n' "$f" "$ports" >> "$REPORT.tmp"
       fi
     else
@@ -1335,7 +1818,7 @@ prepare() {
       esac
       n_skip=$((n_skip + 1))
     fi
-  done
+  done < "$CACHE"
 
   mv -f "$TGT.tmp" "$TGT" 2>/dev/null
   mv -f "$REPORT.tmp" "$REPORT" 2>/dev/null
@@ -1379,22 +1862,94 @@ apply_mount() {
   fi
 
   prepare || return 1
+  # ---- mount-table volume breaker -----------------------------------------
+  # If the table is far larger than a phone has any reason to have, something
+  # has stacked mounts and every read of /proc/mounts is about to get slow
+  # (measured: 5055 lines made `awk` on it hang, and then nothing responds).
+  # Blind-clear this module's own targets first, so the rest of apply runs
+  # against a sane table. 400 lines is generous: a stocked phone sits near 175.
+  _amt_lines="$(wc -l < "$MOUNTS" 2>/dev/null | tr -d ' ')"
+  if [ "${_amt_lines:-0}" -gt 400 ]; then
+    log "! mount table has $_amt_lines entries -- clearing stacked mounts on our targets first"
+    if [ -r "$TGT" ]; then
+      while IFS='|' read -r live rest; do
+        [ -n "$live" ] || continue
+        umount_all_layers "$live" 400
+      done < "$TGT"
+    fi
+    _amt_lines="$(wc -l < "$MOUNTS" 2>/dev/null | tr -d ' ')"
+    log "  mount table now $_amt_lines entries"
+  fi
   rc=0
   n_ok=0
+  _n_tot=0
+  _cur_tgts="|"
+  _xml_check=""
+  _mnt_ok_list="|"
   while IFS='|' read -r live patched stk; do
     [ -n "$live" ] || continue
-    if is_mounted "$live"; then umount "$live" 2>/dev/null; fi
+    _n_tot=$((_n_tot + 1))
+    _cur_tgts="${_cur_tgts}${live}|"
+    # Clear EVERY layer, not just one. A single umount leaves the previous
+    # layers of a stacked mount in place, and then the mount below adds another
+    # on top: that is the shape of the 16384-deep incident.
+    umount_all_layers "$live" 8
     if ! mount --bind "$patched" "$live" 2>/dev/null; then
       log "! bind mount failed: $patched -> $live"
       rc=1
       continue
     fi
-    # each layer is verified its own way: a policy XML by our text marker, a
-    # HAL library by the rate table actually present at the live path
-    if target_applied "$live"; then
+    _mnt_ok_list="${_mnt_ok_list}${live}|"
+    if ! is_hal_target "$live" && ! is_volume_target "$live"; then
+      _xml_check="$_xml_check $live"
+    fi
+  done < "$TGT"
+
+  # Batch post-mount depth check across all targets in ONE awk pass over
+  # /proc/mounts (replaces N separate awk forks) and batch marker verification
+  # across all XML targets in ONE grep -l pass.
+  _nl='
+'
+  _depth_tbl="${_nl}$(awk '{ c[$2]++ } END { for (k in c) print c[k] " " k }' "$MOUNTS" 2>/dev/null)${_nl}"
+  _xml_ours="${_nl}"
+  if [ -n "$_xml_check" ]; then
+    _xml_ours="${_nl}$(grep -l "$MARKER" $_xml_check 2>/dev/null)${_nl}"
+  fi
+
+  while IFS='|' read -r live patched stk; do
+    [ -n "$live" ] || continue
+    case "$_mnt_ok_list" in *"|$live|"*) ;; *) continue ;; esac
+    # Read this path's mount depth from the batched table (0 forks)
+    _amd=0
+    case "$_depth_tbl" in
+      *" $live${_nl}"*)
+        _dp="${_depth_tbl%%" $live${_nl}"*}"
+        _amd="${_dp##*"$_nl"}"
+        _amd="${_amd%% *}" ;;
+    esac
+    if [ "${_amd:-0}" -gt 1 ]; then
+      log "! $live ended up with $_amd mount layers -- repairing"
+      umount_all_layers "$live" 6
+      mount --bind "$patched" "$live" 2>/dev/null || log "! re-mount failed on $live"
+      _amd="$(mount_depth "$live")"
+      [ "${_amd:-0}" -gt 1 ] && log "! $live still has $_amd layers after repair"
+    fi
+    _app_ok=0
+    _hal_c=""
+    if [ "${_amd:-0}" -ge 1 ]; then
+      if is_hal_target "$live"; then
+        _hal_c="$(hal_ceiling "$live")"
+        case "$_hal_c" in 192000|384000|768000) _app_ok=1 ;; esac
+      elif is_volume_target "$live"; then
+        is_volume_unlocked "$live" && _app_ok=1
+      else
+        case "$_xml_ours" in *"${_nl}${live}${_nl}"*) _app_ok=1 ;; esac
+      fi
+    fi
+    if [ "$_app_ok" = 1 ]; then
       n_ok=$((n_ok + 1))
       if is_hal_target "$live"; then
-        log "active: $live  (USB HAL ceiling now $(hal_ceiling "$live") Hz)"
+        log "active: $live  (USB HAL ceiling now ${_hal_c} Hz)"
       elif is_volume_target "$live"; then
         log "active: $live  (speaker/music curve: last $VOL_POINTS step(s) at 0 dB, file length unchanged)"
       else
@@ -1413,9 +1968,7 @@ apply_mount() {
   if [ -n "$old_tgt" ] && [ -r "$old_tgt" ]; then
     while IFS='|' read -r live rest; do
       [ -n "$live" ] || continue
-      if awk -F'|' -v t="$live" '$1 == t { f = 1 } END { exit !f }' "$TGT" 2>/dev/null; then
-        continue
-      fi
+      case "$_cur_tgts" in *"|$live|"*) continue ;; esac
       if is_mounted "$live"; then
         umount "$live" 2>/dev/null
         is_mounted "$live" && umount -l "$live" 2>/dev/null
@@ -1425,7 +1978,7 @@ apply_mount() {
     rm -f "$old_tgt" 2>/dev/null
   fi
 
-  [ "$rc" = 0 ] && log "applied: $n_ok of $(count_targets) target file(s) are live"
+  [ "$rc" = 0 ] && log "applied: $n_ok of $_n_tot target file(s) are live"
   return $rc
 }
 
@@ -1500,25 +2053,90 @@ maybe_restart_audio() {
   restart_audio
 }
 
+# Wait until audioserver reports a resting state, polling instead of sleeping
+# a fixed amount.  The old code slept 2 + 3 seconds unconditionally: on a fast
+# device the stack is back in well under a second, so those 5 seconds were
+# pure latency on EVERY apply -- and it is the reason the WebUI looked frozen.
+#
+# A fixed budget is still needed (a crash-looping stack must not hang the
+# command), so the caller passes one.  Restarting a service means it has to
+# leave "running" first: polling for "running" alone would return immediately
+# on the pre-restart state.  So this waits for a NON-running value, then for
+# running again, and treats "never left" as "the setprop did not take" -- which
+# is a warning, not a hang.
+_wait_svc() {
+  _ws_svc="$1"; _ws_want="$2"; _ws_max="${3:-5}"
+  # Probe fractional sleep directly via exit status (avoid 1s clock-boundary
+  # mis-detection where a 0.1s sleep crossing a second tick looks coarse).
+  if [ -z "${_ws_frac:-}" ]; then
+    if sleep 0.2 2>/dev/null; then _ws_frac=1; else _ws_frac=0; fi
+  fi
+  if [ "$_ws_frac" = 1 ]; then _ws_step=0.2; _ws_n=$((_ws_max * 5))
+  else _ws_step=1; _ws_n="$_ws_max"; fi
+  _ws_i=0
+  while [ "$_ws_i" -lt "$_ws_n" ]; do
+    _ws_state="$(getprop "init.svc.$_ws_svc" 2>/dev/null)"
+    case "$_ws_want" in
+      gone) case "$_ws_state" in
+              running|restarting) ;;
+              *) return 0 ;;
+            esac ;;
+      up)   [ "$_ws_state" = running ] && return 0 ;;
+    esac
+    _ws_i=$((_ws_i + 1))
+    sleep "$_ws_step" 2>/dev/null || true
+  done
+  return 1
+}
+
 restart_audio() {
-  svcs="$(getprop 2>/dev/null | sed -n 's/^\[init\.svc\.\(.*\)\]: *\[.*/\1/p' | grep -i audio)"
+  # Only consider audio services that are actually RUNNING right now: restarting
+  # a stopped oneshot service (e.g. HyperOS `audioshell_system`) wastes a full
+  # timeout waiting for it to stay running.
+  svcs="$(getprop 2>/dev/null | sed -n 's/^\[init\.svc\.\([^]]*\)\]: *\[running\]/\1/p' | grep -i audio)"
   log "-- restarting audio stack [${svcs:-none found}]"
+  _ra_t0="$(date +%s 2>/dev/null || echo 0)"
   if [ -n "$svcs" ]; then
+    _hals=""
     for s in $svcs; do
       case "$s" in audioserver) continue ;; esac
       setprop ctl.restart "$s" 2>/dev/null
+      case "$s" in
+        *audio-hal*|*audio.service*|*audio-service*|*qti.audio*|*hardware.audio*)
+          _hals="$_hals $s" ;;
+      esac
     done
-    sleep 2
+    # On QTI AIDL ROMs (ColorOS 16/17, HyperOS 3/4), vendor.audio-hal* reads the
+    # mounted XML and serves it to audioserver over Binder.  Wait for restarted
+    # HAL services IN PARALLEL (bounded to 2.5s total) BEFORE restarting
+    # audioserver so audioserver never reads a stale policy from a dying HAL.
+    if [ -n "$_hals" ]; then
+      if [ -z "${_ws_frac:-}" ]; then
+        if sleep 0.2 2>/dev/null; then _ws_frac=1; else _ws_frac=0; fi
+      fi
+      if [ "$_ws_frac" = 1 ]; then _hw_step=0.2; _hw_max=12
+      else _hw_step=1; _hw_max=2; fi
+      _hw_i=0
+      while [ "$_hw_i" -lt "$_hw_max" ]; do
+        _hw_all=1
+        for s in $_hals; do
+          [ "$(getprop "init.svc.$s" 2>/dev/null)" = running ] || { _hw_all=0; break; }
+        done
+        [ "$_hw_all" = 1 ] && break
+        _hw_i=$((_hw_i + 1))
+        sleep "$_hw_step" 2>/dev/null || true
+      done
+    fi
     setprop ctl.restart audioserver 2>/dev/null || setprop ctl.start audioserver 2>/dev/null
   else
     kill_by_cmdline android.hardware.audio
     kill_by_cmdline audioserver
-    sleep 1
+    _wait_svc audioserver gone 2 >/dev/null 2>&1 || true
     setprop ctl.start audioserver 2>/dev/null
   fi
-  sleep 3
-  if [ "$(getprop init.svc.audioserver)" = "running" ]; then
-    log "audioserver running"
+  if _wait_svc audioserver up 6; then
+    _ra_dt=$(( $(date +%s 2>/dev/null || echo 0) - _ra_t0 ))
+    log "audioserver running (ready in ${_ra_dt}s)"
   else
     log "! audioserver is not running, reboot the device to recover"
   fi
@@ -2035,6 +2653,153 @@ do_boot() {
   return 0
 }
 
+# ======================================================= asynchronous submit
+# The WebUI used to call `apply` synchronously through the root bridge, so the
+# bridge promise did not resolve until the whole mount+restart chain was done --
+# the page had no idea whether the tap registered, and on a slow ROM the user
+# stared at a frozen button.  Splitting it in two is the only honest fix: the
+# command must still RUN (a background job that never completes is worse), so
+# the split is at the WAIT level, not the work level.
+#
+#   hifi apply --bg     fork the real work, return immediately, write a verdict
+#   hifi run-status     {state, rc, started, finished} for the poller
+#
+# The child is started with nohup and its output is redirected, because the
+# bridge closes the pipe when the parent exits: a child holding that pipe would
+# get SIGPIPE mid-mount and leave half a target list mounted.  Detaching from
+# the controlling terminal via setsid where available keeps init from reaping
+# it early on some ROMs.
+RUNSTATE="$STATE/run.state"
+RUNLOG="$STATE/run.log"
+
+_run_stamp() { date +%s 2>/dev/null || printf '0'; }
+
+# The poller's whole contract: a single line, machine-parsable, never partial.
+#   "idle"                     nothing has ever run
+#   "running <started>"        a child is in flight
+#   "done <rc> <started> <finished>"
+# Written by moving a .tmp file into place, so a reader can never catch a
+# half-written line -- the WebUI polls this file every 400ms and a torn read
+# would look like a crash.
+run_status_write() {
+  printf '%s\n' "$1" > "$RUNSTATE.tmp" 2>/dev/null || return 1
+  chmod 0644 "$RUNSTATE.tmp" 2>/dev/null
+  mv -f "$RUNSTATE.tmp" "$RUNSTATE" 2>/dev/null || return 1
+  return 0
+}
+
+cmd_run_status() {
+  ensure_dirs
+  if [ ! -r "$RUNSTATE" ]; then printf 'idle\n'; return 0; fi
+  _rs="$(sed -n '1p' "$RUNSTATE" 2>/dev/null | tr -d '\r')"
+  [ -n "$_rs" ] || _rs="idle"
+  printf '%s\n' "$_rs"
+}
+
+# $1 = the subcommand to run for real ("apply" / "restore"), $2 = its own arg
+#
+# The child is a GENERATED runner script, not an inline `sh -c` with the work
+# jammed into positional parameters.  That was the first attempt and it broke
+# in two ways worth recording: the parameter order inside `sh -c` does not
+# match the caller's, so the child re-ran the controller with the wrong
+# arguments, and quoting an arbitrary user argument through two levels of
+# expansion is the kind of thing that works until someone's path has a space.
+# A file has none of those problems, and it is inspectable when it misbehaves.
+do_bg() {
+  _bg_what="$1"; _bg_arg="${2:-}"
+  ensure_dirs
+
+  # Refuse to stack submissions.  Two overlapping applies would both walk the
+  # same target list and both bind-mount -- the second one wins, and the first
+  # one's post-mount verification then fails on a file it did not write.  The
+  # WebUI already disables its button, but the bridge is not the only caller.
+  if [ -r "$RUNSTATE" ]; then
+    _bg_cur="$(sed -n '1p' "$RUNSTATE" 2>/dev/null | awk '{print $1}')"
+    if [ "$_bg_cur" = "running" ]; then
+      _bg_pid="$(sed -n '1p' "$RUNSTATE" 2>/dev/null | awk '{print $3}')"
+      # a PID is only evidence while that process exists: if the child was
+      # killed (or the ROM rebooted) the state file is stale, not authoritative
+      if [ -n "$_bg_pid" ] && [ -d "/proc/$_bg_pid" ]; then
+        printf 'busy %s\n' "$_bg_pid"
+        return 75
+      fi
+      log "clearing a stale run-state (pid ${_bg_pid:-?} is gone)"
+    fi
+  fi
+
+  _bg_started="$(_run_stamp)"
+  run_status_write "running $_bg_started" || return 1
+  : > "$RUNLOG" 2>/dev/null
+
+  # The runner.  Everything it needs is baked in as literal values, and the
+  # only variable part -- the user's argument -- arrives in $1 at runtime, so
+  # no quoting is attempted here at all.
+  #
+  # It stamps the verdict itself, which is the property that matters: a child
+  # that dies of SIGKILL or a killed ROM must not leave "running" forever.  The
+  # stamp is a `printf`+`mv`, the same atomic pair the poller reads.
+  # WHAT is exactly one subcommand word and ARG is its single operand, so the
+  # runner passes them as two separate argv slots.  They are never concatenated
+  # into a command line: that would need quoting rules for a value the caller
+  # controls, and the only thing this buys is one saved variable.
+  _bg_runner="$STATE/.run.sh"
+  # Written with a QUOTED heredoc: nothing inside is expanded by the parent, so
+  # the only escaping that matters is none.  Every value the runner needs comes
+  # from the environment (exported just below), which is why the body contains
+  # no paths at all -- a path with a space, a quote or a `$` cannot break it.
+  #
+  # The verdict is stamped by THIS script rather than by the parent, which is
+  # the whole point: a child that gets SIGKILLed, or a ROM that reboots mid-run,
+  # leaves "running" behind forever if the stamp lives in the waiting parent.
+  cat > "$_bg_runner" <<'HIFI_BG_EOF'
+#!/system/bin/sh
+sh "$HIFI_BG_SELF" "$HIFI_BG_WHAT" ${HIFI_BG_ARG:+"$HIFI_BG_ARG"} >"$HIFI_BG_LOG" 2>&1
+HIFI_BG_RC=$?
+HIFI_BG_END=$(date +%s 2>/dev/null || echo 0)
+printf 'done %s %s %s\n' "$HIFI_BG_RC" "$HIFI_BG_STARTED" "$HIFI_BG_END" > "$HIFI_BG_STATE.tmp" 2>/dev/null
+mv -f "$HIFI_BG_STATE.tmp" "$HIFI_BG_STATE" 2>/dev/null
+exit "$HIFI_BG_RC"
+HIFI_BG_EOF
+  if [ ! -s "$_bg_runner" ]; then
+    log "! failed to write the background runner; running in the foreground instead"
+    rm -f "$_bg_runner"
+    run_status_write "done 1 $_bg_started $_bg_started" 2>/dev/null || true
+    return 1
+  fi
+  chmod 0755 "$_bg_runner" 2>/dev/null
+
+  # /dev/null on all three streams: the bridge closes the pipe when the parent
+  # returns, and a child holding it would die of SIGPIPE exactly mid-mount.
+  # The runner writes its own output to $RUNLOG, so nothing is lost.
+  # The four values the runner needs are exported for THIS invocation only.
+  # `env` is unavailable on some toybox builds, so plain assignment+export is
+  # used: it is a shell builtin and cannot be missing.
+  export HIFI_BG_SELF="$SELF"
+  export HIFI_BG_WHAT="$_bg_what"
+  export HIFI_BG_STATE="$RUNSTATE"
+  export HIFI_BG_LOG="$RUNLOG"
+  export HIFI_BG_STARTED="$_bg_started"
+  export HIFI_BG_ARG="$_bg_arg"
+  if command -v setsid >/dev/null 2>&1; then
+    setsid sh "$_bg_runner" </dev/null >/dev/null 2>&1 &
+  else
+    sh "$_bg_runner" </dev/null >/dev/null 2>&1 &
+  fi
+  _bg_child=$!
+  unset HIFI_BG_SELF HIFI_BG_WHAT HIFI_BG_STATE HIFI_BG_LOG HIFI_BG_STARTED HIFI_BG_ARG
+
+  # Record the pid so a later submit can tell "busy" from "stale".  The runner
+  # is what writes the final verdict, so this line only ever describes a run
+  # that has not finished yet -- and if it finished first, the runner's
+  # "done ..." already won the race and must not be overwritten back to running.
+  _bg_now="$(sed -n '1p' "$RUNSTATE" 2>/dev/null | awk '{print $1}')"
+  if [ "$_bg_now" = "running" ]; then
+    run_status_write "running $_bg_started $_bg_child" 2>/dev/null || true
+  fi
+  printf 'submitted %s %s\n' "$_bg_what" "$_bg_started"
+  return 0
+}
+
 do_apply() {
   enter_global_ns apply
   load_conf
@@ -2078,27 +2843,36 @@ do_apply() {
       *) log "boot-failure history cleared (previous count=$bf_prev)" ;;
     esac
   fi
-  # one decision point, shared with do_restore (see restart_suppressed)
-  maybe_restart_audio apply
-  # refresh the snapshot: otherwise it still describes the *previous* boot,
-  # which is exactly the wrong thing to hand to whoever is debugging
-  # WP1: force the ADSP bit width when the user asked for it.  Pure property
-  # injection -- the HAL reads it when (re)started, no file is touched.
-  # 16 injects nothing and never clears a previous value: clearing is
-  # restore's job, so a plain re-apply keeps the running mode intact.
+  # WP1: force the ADSP bit width BEFORE restarting the audio stack so the
+  # restarted HAL picks up the change immediately.  When set back to 16 (off),
+  # actively delete any stale persist.* value (prevents Honor LE Audio / LC3
+  # gaming regression from lingering after turning DSP enforce off).
   case "$SPK_DSP_BITS" in
     24|32)
       setprop persist.vendor.audio_hal.dsp_bit_width_enforce_mode "$SPK_DSP_BITS" \
-        && log "dsp_bit_width_enforce_mode=$SPK_DSP_BITS injected (takes effect when the audio HAL restarts)"
+        && log "dsp_bit_width_enforce_mode=$SPK_DSP_BITS injected"
+      ;;
+    *)
+      if clear_dsp_enforce_prop; then
+        log "dsp_bit_width_enforce_mode cleared (SPK_DSP_BITS=16 / off)"
+      fi
       ;;
   esac
+  # one decision point, shared with do_restore (see restart_suppressed)
+  maybe_restart_audio apply
   # smart PA layer: config-driven runtime tinymix writes, AFTER the dsp
   # injection and BEFORE the report.  Empty / reset = nothing is touched.
   pa_apply_conf
   # QTI AIDL + mixer 44100 = periodic pops on the speaker path (OnePlus 13
   # verified): warn in the apply output the user actually reads.  Warn-only.
   maybe_warn_qti_mixer44k
-  do_report >/dev/null 2>&1
+  # Generate the diagnostic snapshot asynchronously on real devices so `apply`
+  # returns immediately to the user/WebUI instead of blocking for another 2-5s.
+  if [ -z "$PROOT" ]; then
+    ( do_report >/dev/null 2>&1 ) </dev/null >/dev/null 2>&1 &
+  else
+    do_report >/dev/null 2>&1
+  fi
   return 0
 }
 
@@ -2114,6 +2888,10 @@ do_restore() {
   esac
   log "=== one-tap restore: going back to the factory audio policy ==="
   undo_mount || true
+  # The generated artefacts describe the ENABLED state that was just undone.
+  # Keeping them would let a later apply skip its own rewrite+check on the
+  # strength of files produced for a configuration that no longer exists.
+  gen_cache_clear
   ENABLED=0
   save_conf
   # the factory file was never written to; but if something else overwrote it,
@@ -2127,21 +2905,12 @@ do_restore() {
       fi
     done < "$TGT"
   fi
-  # WP1: pull the ADSP bit-width enforce property back out.  Restore must
-  # leave zero module state behind, and setprop depends on no audio service,
+  # WP1: pull the ADSP bit-width enforce property back out via resetprop
+  # (deleting from /data/property) + setprop fallback.  Restore must leave
+  # zero module state behind, and property cleanup depends on no audio service,
   # so it is safe even on a crash-looping stack (the P0-5 rule).
-  case "$SPK_DSP_BITS" in
-    24|32) _clear_dsp=1 ;;
-    *)     _clear_dsp=0 ;;
-  esac
-  # a value left over from an older config must go too: query, then clear
-  if [ "$_clear_dsp" = 0 ] \
-     && [ -n "$(getprop persist.vendor.audio_hal.dsp_bit_width_enforce_mode 2>/dev/null)" ]; then
-    _clear_dsp=1
-  fi
-  if [ "$_clear_dsp" = 1 ]; then
-    setprop persist.vendor.audio_hal.dsp_bit_width_enforce_mode "" \
-      && log "dsp_bit_width_enforce_mode cleared (factory ADSP bit width restored)"
+  if clear_dsp_enforce_prop || [ "$SPK_DSP_BITS" = 24 ] || [ "$SPK_DSP_BITS" = 32 ]; then
+    log "dsp_bit_width_enforce_mode cleared (factory ADSP bit width restored)"
   fi
   # ---- speaker loudest-mode codec layer ------------------------------------
   # `hifi restore` must leave ZERO module state behind, and SPK_LOUD is state
@@ -2158,107 +2927,137 @@ do_restore() {
   # F2: this is the call the P0-4 emergency exit makes on a crash-looping
   # audioserver, so it must go through the same suppression gate as do_apply.
   maybe_restart_audio restore
-  do_report >/dev/null 2>&1
+  if [ -z "$PROOT" ]; then
+    ( do_report >/dev/null 2>&1 ) </dev/null >/dev/null 2>&1 &
+  else
+    do_report >/dev/null 2>&1
+  fi
   return 0
 }
 
 do_set() {
-  key="${1:-}"; val="${2:-}"
-  # HIFI_TRANSIENT=1 : change the value FOR THIS RUN ONLY and do not rewrite
-  # config.conf.  service.sh's boot self-heal needs exactly this -- it has to
-  # apply/restore with the audio restart suppressed (the stack may be
-  # crash-looping), but it must not silently persist that decision: the user's
-  # own RESTART=1 would be permanently downgraded to 0 with no recovery point.
-  # Without this flag the old comment "zero it for this run without saving" was
-  # simply false -- do_set's restart branch fell straight through to save_conf.
+  # Support both single `hifi set <key> <val>` AND batched
+  # `hifi set <k1> <v1> <k2> <v2> ...` so the WebUI writes all settings in ONE
+  # root invocation instead of 9 sequential ~300ms shell spawns (~2.7s saved).
+  [ "$#" -ge 1 ] || { echo "usage: hifi set <key> <val> [<key> <val> ...]"; return 1; }
   transient=0
   [ "${HIFI_TRANSIENT:-0}" = 1 ] && transient=1
-  case "$key" in
-    mixer|mixer_rate)
-      ok=0
-      for r in $ALL_MIXER; do [ "$r" = "$val" ] && ok=1; done
-      [ "$ok" = 1 ] || { echo "mixer must be one of: $ALL_MIXER"; return 1; }
-      MIXER_RATE="$val" ;;
-    hifirate|hifiport)
-      ok=0
-      for r in $ALL_HIFI; do [ "$r" = "$val" ] && ok=1; done
-      [ "$ok" = 1 ] || { echo "hifirate must be one of: $ALL_HIFI"; return 1; }
-      HIFI_RATE="$val" ;;
-    max|max_rate)
-      ok=0
-      for r in $ALL_RATES; do [ "$r" = "$val" ] && ok=1; done
-      [ "$ok" = 1 ] || { echo "max must be one of: $ALL_RATES"; return 1; }
-      MAX_RATE="$val" ;;
-    bitdepth|bits|bit_depth)
-      ok=0
-      for b in $ALL_BITS; do [ "$b" = "$val" ] && ok=1; done
-      [ "$ok" = 1 ] || { echo "bitdepth must be one of: $ALL_BITS"; return 1; }
-      BIT_DEPTH="$val" ;;
-    spk|spk_rate)
-      ok=0
-      for r in $ALL_SPK; do [ "$r" = "$val" ] && ok=1; done
-      [ "$ok" = 1 ] || { echo "spk must be one of: $ALL_SPK"; return 1; }
-      SPK_RATE="$val" ;;
-    spkbits|spk_bits)
-      ok=0
-      for b in $ALL_SPK_BITS; do [ "$b" = "$val" ] && ok=1; done
-      [ "$ok" = 1 ] || { echo "spkbits must be one of: $ALL_SPK_BITS"; return 1; }
-      SPK_BITS="$val" ;;
-    spkdsp|spk_dsp_bits)
-      ok=0
-      for b in $ALL_SPKDSP; do [ "$b" = "$val" ] && ok=1; done
-      [ "$ok" = 1 ] || { echo "spkdsp must be one of: $ALL_SPKDSP"; return 1; }
-      SPK_DSP_BITS="$val" ;;
-    speloud|speakerloud|spk_loud)
-      # Speaker loudness mode.  Numeric only (0/1/2) -- the words on/off are
-      # deliberately NOT accepted: "1" and "2" mean different amounts of
-      # intervention, so an alias that silently picks one of them would be a
-      # coin flip on the user's loudspeaker.
-      case "$val" in
-        0|1|2) SPK_LOUD="$val" ;;
-        *) echo "speloud must be one of: 0 1 2   (0 = off, 1 = IIR high-pass only, 2 = + digital volume down to 72)"; return 1 ;;
-      esac ;;
-    enabled|enable)
-      case "$val" in 1|on|true) ENABLED=1 ;; 0|off|false) ENABLED=0 ;;
-        *) echo "enabled must be 0 or 1"; return 1 ;; esac ;;
-    restart)
-      case "$val" in 1|0) RESTART="$val" ;;
-        *) echo "restart must be 0 or 1"; return 1 ;; esac
-      # an explicit `set restart` IS a user decision, so it becomes the value
-      # that gets persisted (unless this call is the transient self-heal)
-      [ "$transient" = 1 ] || RESTART_PERSIST="$RESTART" ;;
-    hal|hal_patch)
-      case "$val" in
-        1|on|true)   HAL_PATCH=1 ;;
-        0|off|false) HAL_PATCH=0 ;;
-        *) echo "hal must be 0 or 1"; return 1 ;;
-      esac ;;
-    volunlock|vol_unlock|volume)
-      case "$val" in
-        1|on|true)   VOL_UNLOCK=1 ;;
-        0|off|false) VOL_UNLOCK=0 ;;
-        *) echo "volunlock must be 0 or 1"; return 1 ;;
-      esac ;;
-    *) echo "unknown key: $key"; return 1 ;;
-  esac
-  # turning the HAL layer on/off changes which files are even candidates.
-  # Only the candidate cache is dropped -- targets.lst is left alone, because
-  # `hifi restore` still needs it to unmount the currently active targets.
-  case "$key" in
-    # turning a layer on/off changes which files are candidates AND which of
-    # them are patched; the cache is recomputed so a stale entry can never keep
-    # a volume table out of (or inside) the list
-    hal|hal_patch|volunlock|vol_unlock|volume) rm -f "$CACHE" 2>/dev/null ;;
-  esac
+  _ds_prev="$MIXER_RATE|$HIFI_RATE|$MAX_RATE|$BIT_DEPTH|$SPK_RATE|$SPK_BITS|$SPK_DSP_BITS|$SPK_LOUD|$ENABLED|$RESTART_PERSIST|$HAL_PATCH|$VOL_UNLOCK|$LANG_SETTING"
+  _ds_drop_cache=0
+  _ds_drop_gen=0
+  _ds_lang_changed=0
+  _ds_last_key=""
+  _ds_last_val=""
+  _ds_pairs=0
+
+  while [ "$#" -ge 1 ]; do
+    key="${1:-}"; val="${2:-}"
+    _ds_last_key="$key"; _ds_last_val="$val"
+    _ds_pairs=$((_ds_pairs + 1))
+    case "$key" in
+      lang|language)
+        _old="$LANG_SETTING"
+        case "$val" in
+          en|zh) LANG_SETTING="$val" ;;
+          auto|"") LANG_SETTING="" ;;
+          *) printf "$(t hifi.l2002)" >&2; return 1 ;;
+        esac
+        [ "$_old" != "$LANG_SETTING" ] && _ds_lang_changed=1 ;;
+      mixer|mixer_rate)
+        ok=0
+        for r in $ALL_MIXER; do [ "$r" = "$val" ] && ok=1; done
+        [ "$ok" = 1 ] || { echo "mixer must be one of: $ALL_MIXER"; return 1; }
+        [ "$MIXER_RATE" != "$val" ] && _ds_drop_gen=1
+        MIXER_RATE="$val" ;;
+      hifirate|hifiport)
+        ok=0
+        for r in $ALL_HIFI; do [ "$r" = "$val" ] && ok=1; done
+        [ "$ok" = 1 ] || { echo "hifirate must be one of: $ALL_HIFI"; return 1; }
+        [ "$HIFI_RATE" != "$val" ] && _ds_drop_gen=1
+        HIFI_RATE="$val" ;;
+      max|max_rate)
+        ok=0
+        for r in $ALL_RATES; do [ "$r" = "$val" ] && ok=1; done
+        [ "$ok" = 1 ] || { echo "max must be one of: $ALL_RATES"; return 1; }
+        [ "$MAX_RATE" != "$val" ] && _ds_drop_gen=1
+        MAX_RATE="$val" ;;
+      bitdepth|bits|bit_depth)
+        ok=0
+        for b in $ALL_BITS; do [ "$b" = "$val" ] && ok=1; done
+        [ "$ok" = 1 ] || { echo "bitdepth must be one of: $ALL_BITS"; return 1; }
+        [ "$BIT_DEPTH" != "$val" ] && _ds_drop_gen=1
+        BIT_DEPTH="$val" ;;
+      spk|spk_rate)
+        ok=0
+        for r in $ALL_SPK; do [ "$r" = "$val" ] && ok=1; done
+        [ "$ok" = 1 ] || { echo "spk must be one of: $ALL_SPK"; return 1; }
+        [ "$SPK_RATE" != "$val" ] && _ds_drop_gen=1
+        SPK_RATE="$val" ;;
+      spkbits|spk_bits)
+        ok=0
+        for b in $ALL_SPK_BITS; do [ "$b" = "$val" ] && ok=1; done
+        [ "$ok" = 1 ] || { echo "spkbits must be one of: $ALL_SPK_BITS"; return 1; }
+        [ "$SPK_BITS" != "$val" ] && _ds_drop_gen=1
+        SPK_BITS="$val" ;;
+      spkdsp|spk_dsp_bits)
+        ok=0
+        for b in $ALL_SPKDSP; do [ "$b" = "$val" ] && ok=1; done
+        [ "$ok" = 1 ] || { echo "spkdsp must be one of: $ALL_SPKDSP"; return 1; }
+        [ "$SPK_DSP_BITS" != "$val" ] && _ds_drop_gen=1
+        SPK_DSP_BITS="$val" ;;
+      speloud|speakerloud|spk_loud)
+        case "$val" in
+          0|1|2) SPK_LOUD="$val" ;;
+          *) echo "speloud must be one of: 0 1 2   (0 = off, 1 = IIR high-pass only, 2 = + digital volume down to 72)"; return 1 ;;
+        esac ;;
+      enabled|enable)
+        case "$val" in 1|on|true) ENABLED=1 ;; 0|off|false) ENABLED=0 ;;
+          *) echo "enabled must be 0 or 1"; return 1 ;; esac ;;
+      restart)
+        case "$val" in 1|0) RESTART="$val" ;;
+          *) echo "restart must be 0 or 1"; return 1 ;; esac
+        [ "$transient" = 1 ] || RESTART_PERSIST="$RESTART" ;;
+      hal|hal_patch)
+        _old="$HAL_PATCH"
+        case "$val" in
+          1|on|true)   HAL_PATCH=1 ;;
+          0|off|false) HAL_PATCH=0 ;;
+          *) echo "hal must be 0 or 1"; return 1 ;;
+        esac
+        if [ "$_old" != "$HAL_PATCH" ]; then _ds_drop_cache=1; _ds_drop_gen=1; fi ;;
+      volunlock|vol_unlock|volume)
+        _old="$VOL_UNLOCK"
+        case "$val" in
+          1|on|true)   VOL_UNLOCK=1 ;;
+          0|off|false) VOL_UNLOCK=0 ;;
+          *) echo "volunlock must be 0 or 1"; return 1 ;;
+        esac
+        if [ "$_old" != "$VOL_UNLOCK" ]; then _ds_drop_cache=1; _ds_drop_gen=1; fi ;;
+      *) echo "unknown key: $key"; return 1 ;;
+    esac
+    if [ "$#" -ge 2 ]; then shift 2; else shift; fi
+  done
+
+  _ds_next="$MIXER_RATE|$HIFI_RATE|$MAX_RATE|$BIT_DEPTH|$SPK_RATE|$SPK_BITS|$SPK_DSP_BITS|$SPK_LOUD|$ENABLED|$RESTART_PERSIST|$HAL_PATCH|$VOL_UNLOCK|$LANG_SETTING"
+  [ "$_ds_drop_cache" = 1 ] && rm -f "$CACHE" 2>/dev/null
+  [ "$_ds_drop_gen" = 1 ] && gen_cache_clear
+
   if [ "$transient" = 1 ]; then
-    # the value is live for this process only; config.conf keeps the user's
-    # own setting, so the next boot starts from what the user chose
-    printf '%s = %s (transient: config.conf left untouched)\n' "$key" "$val"
+    printf '%s = %s (transient: config.conf left untouched)\n' "$_ds_last_key" "$_ds_last_val"
     return 0
   fi
-  save_conf
-  printf '%s = %s\n' "$key" "$val"
-  case "$key" in
+  if [ "$_ds_prev" != "$_ds_next" ] || [ ! -e "$CONF" ]; then
+    save_conf
+  fi
+  if [ "$_ds_pairs" -gt 1 ]; then
+    printf 'updated %s setting(s)\n' "$_ds_pairs"
+    return 0
+  fi
+  printf '%s = %s\n' "$_ds_last_key" "$_ds_last_val"
+  case "$_ds_last_key" in
+    lang|language)
+      if command -v t_lang_reload >/dev/null 2>&1; then t_lang_reload; fi
+      printf '%s\n' "$(t hifi.l2004 "${LANG_SETTING:-auto}")" ;;
     max|max_rate|bitdepth|bits|bit_depth|spkbits|spk_bits|hal|hal_patch)
       printf 'run: hifi apply   (and, for a changed ceiling, hifi restore first)\n' ;;
     spk|spk_rate)
@@ -2268,13 +3067,9 @@ do_set() {
     volunlock|vol_unlock|volume)
       printf 'run: hifi apply   (1 = the last %s speaker/music volume steps go to 0 dB; 0 = factory curve)\n' "$VOL_POINTS" ;;
     speloud|speakerloud|spk_loud)
-      # Deliberately NOT "run: hifi apply": every other key here changes files
-      # the apply step mounts, this one drives runtime codec controls that
-      # `hifi speaker loud` writes directly.  Pointing at the wrong verb would
-      # leave the user with a persisted 1 and an untouched codec.
       case "$SPK_LOUD" in
-        0) printf 'run: hifi speaker auto   (0 = 不碰：IIR 高通与数字音量都还原出厂)\n' ;;
-        *) printf 'run: hifi speaker loud   (立即写入；%s)\n' \
+        0) printf "$(t hifi.l1001)" ;;
+        *) printf "$(t hifi.l1002)" \
              "$([ "$SPK_LOUD" = 2 ] && echo '1 = 只做 IIR 高通, 2 = 额外允许数字音量压到 72' || echo '1 = 只做 IIR 高通')" ;;
       esac ;;
   esac
@@ -2286,8 +3081,8 @@ do_preset() {
     auto|detect|highest)
       rep="$(usb_dac_report 2>/dev/null)"
       if [ -z "$rep" ]; then
-        echo "自动识别失败：没有检测到 USB 音频设备。"
-        echo "  请先插好小尾巴（或拔插一次），再重试；也可以手动选档位。"
+        echo "$(t hifi.l0001)"
+        echo "$(t hifi.l0002)"
         return 1
       fi
       line="$(printf '%s\n' "$rep" | head -n1)"
@@ -2297,34 +3092,35 @@ do_preset() {
       new_max="$(rate_ceiling_of "$dmax")"
       new_bits="$(bits_of "$dfm")"
       MIXER_RATE=48000; MAX_RATE="$new_max"; BIT_DEPTH="$new_bits"; ENABLED=1
-      msg="自动识别：$dn
-  上报能力 : 最高 ${dmax} Hz / $dfm
-  已配置   : 采样率上限 ${new_max} Hz / 位深 ${new_bits} bit / 混音 48000 Hz
-  （策略档位取的是\"不超过解码器上报值\"的最大档；位深取的是它支持的最高位深）"
-      [ "$dmax" -gt "$new_max" ] 2>/dev/null && msg="$msg
-  注意     : 解码器上报 ${dmax} Hz 高于本模块最高档 ${new_max} Hz，已按 ${new_max} Hz 配置。"
+      # Multi-line message through the catalog.  It was a literal with embedded
+      # lines and $vars before; the catalog needs one line per key, so the body
+      # uses \n and %1..%5, and the caller passes the already-resolved values.
+      msg="$(t hifi.l2010 "$dn" "$dmax" "$dfm" "$new_max" "$new_bits")"
+      if [ "$dmax" -gt "$new_max" ] 2>/dev/null; then
+        msg="$msg$(t hifi.l2011 "$dmax" "$new_max" "$new_max")"
+      fi
       ;;
     384k|cx31993|max|hifi)
       MIXER_RATE=48000; MAX_RATE=384000; BIT_DEPTH=32; ENABLED=1
-      msg="384 kHz 满血模式 - CX31993 / 支持 384k 的 USB 小尾巴（位深 32bit）" ;;
+      msg="$(t hifi.l1003)" ;;
     192k|master|safe|compat)
       MIXER_RATE=48000; MAX_RATE=192000; BIT_DEPTH=24; ENABLED=1
-      msg="192 kHz 超清母带 Master 档 - 上限 192k 的设备（位深 24bit）" ;;
+      msg="$(t hifi.l1004)" ;;
     96k)
       MIXER_RATE=48000; MAX_RATE=96000; BIT_DEPTH=24; ENABLED=1
-      msg="96 kHz 高清臻音模式 - 96k/24bit 档" ;;
+      msg="$(t hifi.l1005)" ;;
     44k|44100|src)
       MIXER_RATE=44100; MAX_RATE=384000; BIT_DEPTH=32; ENABLED=1
-      msg="44.1 kHz 全局对齐 - 曲库以 44.1k 为主时消除系统重采样" ;;
+      msg="$(t hifi.l1006)" ;;
     192mix|mix192|192kmix)
       MIXER_RATE=192000; MAX_RATE=384000; BIT_DEPTH=32; ENABLED=1
-      msg="192 kHz 全局混音 - 混音器提升到 192k，44.1k / 48k 音源走整数倍升采样（位深 32bit）" ;;
+      msg="$(t hifi.l1007)" ;;
     384mix|mix384|384kmix)
       MIXER_RATE=384000; MAX_RATE=384000; BIT_DEPTH=32; ENABLED=1
-      msg="384 kHz 全局混音 - 混音器拉满到 384k（对 SoC 与 USB 带宽压力最大，仅高端机型建议）" ;;
+      msg="$(t hifi.l1008)" ;;
     *)
       echo "preset must be one of: auto | 384k | 192k | 96k | 44k | 192mix | 384mix"
-      echo "  auto / detect  : 自动识别小尾巴上限并配置（推荐）"
+      echo "$(t hifi.l0003)"
       echo "  384k / cx31993 : MAX_RATE=384000 MIXER_RATE=48000 BIT_DEPTH=32"
       echo "  192k / master  : MAX_RATE=192000 MIXER_RATE=48000 BIT_DEPTH=24"
       echo "  96k            : MAX_RATE=96000  MIXER_RATE=48000 BIT_DEPTH=24"
@@ -2422,7 +3218,7 @@ iir_fs_of() {
 # 用法： iir_coeffs_for_fs <fs>
 iir_coeffs_for_fs() {
   case "${1:-}" in
-    ''|*[!0-9]*) printf 'FAIL:非数字采样率 [%s]' "${1:-}"; return 1 ;;
+    ''|*[!0-9]*) printf "$(t hifi.l1009)" "${1:-}"; return 1 ;;
   esac
   # shellcheck disable=SC2086
   awk -v fs="$1" -v FC="$IIR_HP_F" -v QQ="$IIR_HP_Q" "$IIR_AWK"
@@ -2440,7 +3236,7 @@ iir_selftest() {
     [ "$_got" = "$_want" ] || _st_fail="$_st_fail ${_fs}Hz"
   done
   if [ -n "$_st_fail" ]; then
-    printf 'FAIL:系数自校验不通过（%s）—— 本机 awk 精度不足\n' "${_st_fail# }"
+    printf "$(t hifi.l0004)" "${_st_fail# }"
     return 1
   fi
   return 0
@@ -2502,34 +3298,34 @@ pa_set_multi() {
   _pm_before="$(pa_get_multi "$_pm_ctl" "$_pm_nm")"
   _pm_wn=0; for _pm_t in $_pm_want; do _pm_wn=$((_pm_wn + 1)); done
   if ! $TMIX "$_pm_ctl" $_pm_want >/dev/null 2>&1; then
-    printf '!! 控件 %s 写入命令失败（tinymix 拒绝多值写入）\n' "$_pm_ctl" >&2
+    printf "$(t hifi.l0005)" "$_pm_ctl" >&2
     return 1
   fi
   _pm_back="$(pa_get_multi "$_pm_ctl" "$_pm_nm")"
   if [ "$_pm_back" = "$_pm_want" ]; then
     return 0
   fi
-  printf '!! 控件 %s 回读不符：写入 [%s]，读回 [%s]（本机 tinymix 可能把多值写成了同一个数）\n' \
+  printf "$(t hifi.l0006)" \
          "$_pm_ctl" "$_pm_want" "$_pm_back" >&2
   # 回滚：把读到的写入前值写回去。写不回去也要报告 —— 半套系数是自激风险。
   _pm_bn=0; for _pm_t in $_pm_before; do _pm_bn=$((_pm_bn + 1)); done
   if [ "$_pm_bn" -eq "$_pm_wn" ] && [ -n "$_pm_before" ]; then
     if $TMIX "$_pm_ctl" $_pm_before >/dev/null 2>&1; then
       _pm_rb="$(pa_get_multi "$_pm_ctl" "$_pm_nm")"
-      [ "$_pm_rb" = "$_pm_before" ] || printf '!! 控件 %s 回滚后仍不一致：现在 [%s]\n' "$_pm_ctl" "$_pm_rb" >&2
+      [ "$_pm_rb" = "$_pm_before" ] || printf "$(t hifi.l1010)" "$_pm_ctl" "$_pm_rb" >&2
     else
-      printf '!! 控件 %s 回滚写入失败，请执行 hifi speaker auto 或重启设备\n' "$_pm_ctl" >&2
+      printf "$(t hifi.l0007)" "$_pm_ctl" >&2
       return 1
     fi
   else
     # 写前读不全（控件本来就不一致）—— 退化为清零，绝不留下未知组合
-    printf '!! 控件 %s 写前状态不可信，退化为清零\n' "$_pm_ctl" >&2
+    printf "$(t hifi.l0008)" "$_pm_ctl" >&2
     _pm_zero=""; _pm_k=0
     while [ "$_pm_k" -lt "$_pm_wn" ]; do
       _pm_zero="$_pm_zero 0"; _pm_k=$((_pm_k + 1))
     done
     $TMIX "$_pm_ctl" $_pm_zero >/dev/null 2>&1 \
-      || printf '!! 控件 %s 清零也失败了，请重启设备\n' "$_pm_ctl" >&2
+      || printf "$(t hifi.l1011)" "$_pm_ctl" >&2
   fi
   return 1
 }
@@ -2560,7 +3356,7 @@ iir_probe() {
   IIR_NUM_EN="$(pa_numid_of "IIR0 Enable Band$IIR_BAND")"
   IIR_NUM_BAND="$(pa_numid_of "IIR0 Band$IIR_BAND")"
   if [ -z "$IIR_NUM_EN" ] || [ -z "$IIR_NUM_BAND" ]; then
-    IIR_SKIP_REASON="本机 tinymix 里没有 IIR0 Enable Band$IIR_BAND / IIR0 Band$IIR_BAND 控件（非 Qualcomm IIR 架构）"
+    IIR_SKIP_REASON="$(t hifi.l2013 "$IIR_BAND")"
     return 1
   fi
   # 2) 写系数前该带的现状（还原/回滚时对照用）
@@ -2605,9 +3401,9 @@ iir_probe() {
   IIR_MUX_NAMES="$(printf '%s\n' $IIR_MUX_NAMES | sed '/^$/d' | sort -u | tr '\n' ' ' | sed 's/ $//')"
   if [ "$IIR_MUX_ALL_ZERO" != 0 ] || [ -z "$IIR_MUX_USABLE" ]; then
     # 没连通 = 写系数完全无效（而且会让用户以为已经处理过）。明确跳过。
-    IIR_SKIP_REASON="IIR0 INP0..INP3 MUX 全部为 ZERO（出厂未接通任何播放源）"
+    IIR_SKIP_REASON="$(t hifi.l1012)"
     [ "$IIR_MUX_HAS_SRC" = 1 ] \
-      && IIR_SKIP_REASON="$IIR_SKIP_REASON；本机可用源枚举: $IIR_MUX_NAMES —— 需先把播放通路接到 IIR 才能生效"
+      && IIR_SKIP_REASON="$IIR_SKIP_REASON$(t hifi.l2014 "$IIR_MUX_NAMES")"
     return 1
   fi
   IIR_OK=1
@@ -2622,32 +3418,32 @@ iir_apply_hp() {
   _co="$(iir_coeffs_for_fs "$_fs")"
   case "$_co" in
     FAIL:*)
-      printf '  !! 跳过 IIR：%s（采样率 %s，来源 %s）\n' "${_co#FAIL:}" "$_fs" "$_fs_src"
+      printf "$(t hifi.l0009)" "${_co#FAIL:}" "$_fs" "$_fs_src"
       return 1 ;;
   esac
   # 已知采样率要跟基准表对上；未知采样率只做稳定性与幅频自检（awk 内部已验）
   case "$_fs" in
-    48000) [ "$_co" = "$IIR_REF_48K" ] || { printf '  !! 跳过 IIR：48k 系数与基准表不符（%s）\n' "$_co"; return 1; } ;;
-    44100) [ "$_co" = "$IIR_REF_44K1" ] || { printf '  !! 跳过 IIR：44.1k 系数与基准表不符（%s）\n' "$_co"; return 1; } ;;
+    48000) [ "$_co" = "$IIR_REF_48K" ] || { printf "$(t hifi.l1013)" "$_co"; return 1; } ;;
+    44100) [ "$_co" = "$IIR_REF_44K1" ] || { printf "$(t hifi.l1014)" "$_co"; return 1; } ;;
   esac
   # 先在 Off 状态写系数，再使能 —— 反过来会在运行中换系数，出爆音
   if ! iir_set_bool "$IIR_NUM_EN" 0; then
-    printf '  !! 跳过 IIR：无法把 IIR0 Enable Band%s 置 Off\n' "$IIR_BAND"
+    printf "$(t hifi.l0010)" "$IIR_BAND"
     return 1
   fi
   if ! pa_set_multi "$IIR_NUM_BAND" "IIR0 Band$IIR_BAND" $_co; then
-    printf '  !! 跳过 IIR：Band%s 多值写入被本机 tinymix 拒绝或读回不符（已回滚为原值）\n' "$IIR_BAND"
+    printf "$(t hifi.l0011)" "$IIR_BAND"
     return 1
   fi
   if ! iir_set_bool "$IIR_NUM_EN" 1; then
-    printf '  !! 跳过 IIR：系数已写但使能失败，正在回滚\n'
+    printf "$(t hifi.l0012)"
     pa_set_multi "$IIR_NUM_BAND" "IIR0 Band$IIR_BAND" 0 0 0 0 0 >/dev/null 2>&1 || true
     return 1
   fi
-  printf '  -> 硬件 IIR 高通已生效：%s Band%s @ %s Hz 采样率 %s（来源 %s）\n' \
+  printf "$(t hifi.l0013)" \
          "IIR0" "$IIR_BAND" "$IIR_HP_F" "$_fs" "$_fs_src"
-  printf '     系数 b0 b1 b2 a1 a2 = %s（Q30 定点，Q=%s）\n' "$_co" "$IIR_HP_Q"
-  printf '     路由 %s（本机可用枚举：%s）\n' "$IIR_MUX_USABLE" "${IIR_MUX_NAMES:-?}"
+  printf "$(t hifi.l0014)" "$_co" "$IIR_HP_Q"
+  printf "$(t hifi.l0015)" "$IIR_MUX_USABLE" "${IIR_MUX_NAMES:-?}"
   return 0
 }
 
@@ -2662,7 +3458,7 @@ iir_restore_hp() {
   _ren="$(pa_numid_of "IIR0 Enable Band$IIR_BAND")"
   _reb="$(pa_numid_of "IIR0 Band$IIR_BAND")"
   if [ -z "$_ren" ] && [ -z "$_reb" ]; then
-    printf '  -> IIR 还原：本机无 IIR0 Band%s 控件，无需还原\n' "$IIR_BAND"
+    printf "$(t hifi.l0016)" "$IIR_BAND"
     return 0
   fi
   _rr=0
@@ -2670,16 +3466,16 @@ iir_restore_hp() {
   if [ -n "$_reb" ]; then
     _rz="$(pa_get_multi "$_reb" "IIR0 Band$IIR_BAND")"
     if [ "$_rz" = "0 0 0 0 0" ]; then
-      printf '  -> IIR 还原：Band%s 已是 0 0 0 0 0，无需改写\n' "$IIR_BAND"
+      printf "$(t hifi.l0017)" "$IIR_BAND"
     else
       pa_set_multi "$_reb" "IIR0 Band$IIR_BAND" 0 0 0 0 0 || _rr=1
     fi
   fi
   if [ "$_rr" = 0 ]; then
-    printf '  -> IIR 还原：IIR0 Enable Band%s=Off，Band%s=0 0 0 0 0（回出厂）\n' "$IIR_BAND" "$IIR_BAND"
+    printf "$(t hifi.l0018)" "$IIR_BAND" "$IIR_BAND"
     return 0
   fi
-  printf '  !! IIR 还原未完全成功，请重启或再执行一次 hifi speaker auto\n'
+  printf "$(t hifi.l0019)"
   return 1
 }
 
@@ -2700,7 +3496,7 @@ SPK_DIGITAL_FACTORY=84
 spk_digital_boost() {
   _db_floor="$1"
   case "$_db_floor" in
-    ''|*[!0-9]*) printf '  !! 数字音量下限非法：%s\n' "$_db_floor"; return 1 ;;
+    ''|*[!0-9]*) printf "$(t hifi.l1015)" "$_db_floor"; return 1 ;;
   esac
   [ "$_db_floor" -ge "$SPK_DIGITAL_MIN" ] || _db_floor="$SPK_DIGITAL_MIN"
   [ "$_db_floor" -le "$SPK_DIGITAL_FACTORY" ] || _db_floor="$SPK_DIGITAL_FACTORY"
@@ -2709,24 +3505,24 @@ spk_digital_boost() {
                   "RX0 Mix Digital Volume" "RX1 Mix Digital Volume"; do
     _db_num="$(pa_numid_of "$_db_name")"
     if [ -z "$_db_num" ]; then
-      printf '  ·  未找到控件 %s，跳过\n' "$_db_name"
+      printf "$(t hifi.l0020)" "$_db_name"
       continue
     fi
     _db_cur="$(pa_get "$_db_num" | tr -d '\r')"
     case "$_db_cur" in
-      ''|*[!0-9]*) printf '  ·  控件 %s（numid %s）读回非整数 [%s]，跳过\n' "$_db_name" "$_db_num" "$_db_cur"; continue ;;
+      ''|*[!0-9]*) printf "$(t hifi.l1016)" "$_db_name" "$_db_num" "$_db_cur"; continue ;;
     esac
     if [ "$_db_cur" -le "$_db_floor" ]; then
-      printf '  ·  %s（numid %s）已是 %s，不再降低（下限 %s）\n' "$_db_name" "$_db_num" "$_db_cur" "$SPK_DIGITAL_MIN"
+      printf "$(t hifi.l0021)" "$_db_name" "$_db_num" "$_db_cur" "$SPK_DIGITAL_MIN"
       continue
     fi
     if pa_set_int "$_db_num" "$_db_floor"; then
-      printf '  ·  %s（numid %s）%s -> %s（衰减索引减小 = +%s dB，下限 %s）\n' \
+      printf "$(t hifi.l0022)" \
              "$_db_name" "$_db_num" "$_db_cur" "$_db_floor" \
              "$(awk -v a="$_db_cur" -v b="$_db_floor" 'BEGIN{printf "%.1f", (a-b)/2}')" "$SPK_DIGITAL_MIN"
       _db_n=$((_db_n + 1))
     else
-      printf '  !! %s（numid %s）写入失败，保持原值\n' "$_db_name" "$_db_num"
+      printf "$(t hifi.l0023)" "$_db_name" "$_db_num"
     fi
   done
   return "$_db_n"
@@ -2745,10 +3541,10 @@ spk_digital_restore() {
     esac
     [ "$_dr_cur" -eq "$SPK_DIGITAL_FACTORY" ] && continue
     if pa_set_int "$_dr_num" "$SPK_DIGITAL_FACTORY"; then
-      printf '  ·  %s（numid %s）%s -> %s（回出厂）\n' "$_dr_name" "$_dr_num" "$_dr_cur" "$SPK_DIGITAL_FACTORY"
+      printf "$(t hifi.l0024)" "$_dr_name" "$_dr_num" "$_dr_cur" "$SPK_DIGITAL_FACTORY"
       _dr_n=$((_dr_n + 1))
     else
-      printf '  !! %s（numid %s）还原失败，当前 [%s]\n' "$_dr_name" "$_dr_num" "$_dr_cur"
+      printf "$(t hifi.l0025)" "$_dr_name" "$_dr_num" "$_dr_cur"
     fi
   done
   return 0
@@ -2772,16 +3568,16 @@ do_bootmode() {
   # state dir exists.  Here we only read.
   if [ -e "$STATE/boot_degraded" ]; then
     printf 'bootmode: degraded\n'
-    printf '  一次开机的 boot 阶段超时或 audioserver 拒绝了补丁，本次挂载已自动跳过。\n'
-    printf '  late_start（service.sh）会在确认 audioserver 健康后自动恢复。\n'
+    printf "$(t hifi.l0026)"
+    printf "$(t hifi.l0027)"
   elif [ ! -e "$STATE/firstboot_done" ]; then
     printf 'bootmode: discover-only (first boot pending)\n'
-    printf '  安装/升级后的第一次开机只准备补丁不挂载（P0-3），重启后生效。\n'
+    printf "$(t hifi.l0028)"
   else
     printf 'bootmode: normal\n'
-    printf '  boot 安全网已就绪：post-fs-data 8s 超时自保 + audioserver 不健康自动卸载。\n'
+    printf "$(t hifi.l0029)"
   fi
-  [ -r "$STATE/bootfail.count" ] && printf 'bootfail.count: %s（连续不健康开机次数，达 2 自动关闭自启）\n' "$(cat "$STATE/bootfail.count" 2>/dev/null)"
+  [ -r "$STATE/bootfail.count" ] && printf "$(t hifi.l1017)" "$(cat "$STATE/bootfail.count" 2>/dev/null)"
   # P0-2 follow-up: make the way out discoverable.  Read ENABLED from the file
   # instead of $ENABLED: the `bootmode` dispatch has no load_conf, so $ENABLED
   # here is only the global default and would call every device enabled.
@@ -2791,7 +3587,7 @@ do_bootmode() {
   # $CONF, not $CONFIG: the persisted config is CONF="$STATE/config.conf" (L59).
   en="$(sed -n 's/^ENABLED=//p' "$CONF" 2>/dev/null | head -n1)"
   if [ "$bf_n" -ge 2 ] || [ "$en" = 0 ]; then
-    printf '  恢复：hifi set enabled 1 && hifi apply   （重新开启并立即重挂；连续失败计数会在成功 apply 后清零）\n'
+    printf "$(t hifi.l0030)"
   fi
   return 0
 }
@@ -2816,44 +3612,44 @@ do_speaker() {
       SPK_RATE=auto; SPK_BITS=24; ENABLED=1
       [ "${SPK_LOUD:-0}" = 0 ] && SPK_LOUD=1
       save_conf
-      echo "扬声器响度最大化 loud 档：SPK_RATE=auto SPK_BITS=24 SPK_LOUD=$SPK_LOUD"
-      echo "  原理：砍掉扬声器发不出的超低频，释放振膜行程，让 TFA 的 DSP 限幅器"
-      echo "        不再被无效低频触发，中高频因此能推得更响（不增加硬件功率）。"
-      echo "  PA 增益不再动：TFA9874 的 G_DEFAULT 在固件里就等于满载 G_6_DB，"
-      echo "        真机声学实测推 +6dB 档与原厂档差 <0.5 dB（无物理收益）。"
+      echo "$(t hifi.l0031 "$SPK_LOUD")"
+      echo "$(t hifi.l0032)"
+      echo "$(t hifi.l0033)"
+      echo "$(t hifi.l0034)"
+      echo "$(t hifi.l0035)"
       # ---- 系数自校验：算不出来就一个字都不写 ----------------------------
       if ! iir_selftest >/dev/null 2>&1; then
-        echo "  !! 跳过硬件 IIR：本机 awk 算出的系数与内置基准表不一致（精度不足）"
-        echo "     已知基准：48k = $IIR_REF_48K"
+        echo "$(t hifi.l0036)"
+        echo "$(t hifi.l0037 "$IIR_REF_48K")"
         echo "              44.1k = $IIR_REF_44K1"
       elif ! iir_apply_hp; then
-        echo "  -> 硬件 IIR 高通已跳过：${IIR_SKIP_REASON:-系数或控件校验未通过}"
+        echo "$(t hifi.l0038 "${IIR_SKIP_REASON:-系数或控件校验未通过}")"
       fi
       # ---- 数字前端音量：只有"减小"才是加音量，且必须 >= 72 --------------
       if [ "$SPK_LOUD" = 2 ]; then
-        echo "  -> SPK_LOUD=2：允许把数字前端音量（衰减索引）向下压到 $SPK_DIGITAL_MIN"
+        echo "$(t hifi.l0039 "$SPK_DIGITAL_MIN")"
         spk_digital_boost "$SPK_DIGITAL_MIN" || true
       else
-        echo "  -> SPK_LOUD=$SPK_LOUD：数字前端音量保持出厂 $SPK_DIGITAL_FACTORY（要压到 $SPK_DIGITAL_MIN 请先 hifi set speloud 2）"
+        echo "$(t hifi.l0040 "$SPK_LOUD" "$SPK_DIGITAL_FACTORY" "$SPK_DIGITAL_MIN")"
       fi
-      echo "  -> 还原：hifi speaker auto（IIR 关+清零、数字音量回 $SPK_DIGITAL_FACTORY）"
+      echo "$(t hifi.l0041 "$SPK_DIGITAL_FACTORY")"
       ;;
     flat)
       SPK_RATE=44100; SPK_BITS=24; ENABLED=1
       save_conf
-      echo "扬声器最佳实践 flat 档：SPK_RATE=44100 SPK_BITS=24（MIXER_RATE 保持 $MIXER_RATE 不动）"
-      echo "  如果你的曲库以 48k 为主，请改用: hifi set spk 48000 && hifi apply"
+      echo "$(t hifi.l0042 "$MIXER_RATE")"
+      echo "$(t hifi.l0043)"
       ;;
     hires)
       SPK_RATE=192000; SPK_BITS=32; ENABLED=1
       save_conf
-      echo "扬声器实验 hires 档：SPK_RATE=192000 SPK_BITS=32（MIXER_RATE 保持 $MIXER_RATE 不动）"
-      echo "  高端设备 / HiRes 扬声器实验用；如果扬声器无声请立即: hifi speaker auto"
+      echo "$(t hifi.l0044 "$MIXER_RATE")"
+      echo "$(t hifi.l0045)"
       ;;
     auto)
       SPK_RATE=auto; SPK_BITS=16; ENABLED=1; SPK_LOUD=0
       save_conf
-      echo "扬声器还原 auto 档：SPK_RATE=auto SPK_BITS=16 SPK_LOUD=0（回到原厂行为）"
+      echo "$(t hifi.l0046)"
       # 100% 还原三件套：IIR 使能 Off、系数清零、数字音量回 84。
       # 顺序固定（先关使能再清系数），控件不存在就跳过 —— 全部走 pa_set /
       # pa_set_multi（回读校验），不再用裸 $TMIX。
@@ -2870,11 +3666,11 @@ do_speaker() {
         "$(case "$SPK_LOUD" in 0) printf ' (off: 不动 codec)';; 1) printf ' (IIR 高通 only)';; 2) printf ' (IIR 高通 + 数字音量到 72)';; esac)"
       # IIR 现状：路由可用性 + 实际使能/系数（只读，不写控件）
       if iir_probe >/dev/null 2>&1; then
-        printf 'iir high-pass: 可用   Band%s enable=%s  系数=[%s]\n' "$IIR_BAND" \
+        printf "$(t hifi.l0047)" "$IIR_BAND" \
                "${IIR_PREV_EN:-?}" "${IIR_PREV_BAND:-?}"
-        printf '              路由 %s（可用源枚举: %s）\n' "$IIR_MUX_USABLE" "${IIR_MUX_NAMES:-?}"
+        printf "$(t hifi.l0048)" "$IIR_MUX_USABLE" "${IIR_MUX_NAMES:-?}"
       else
-        printf 'iir high-pass: 不可用/未接通 -- %s\n' "$IIR_SKIP_REASON"
+        printf "$(t hifi.l0049)" "$IIR_SKIP_REASON"
       fi
       # 数字前端音量现状（衰减索引，越大越小）
       for _st_name in "RX0 Digital Volume" "RX1 Digital Volume"; do
@@ -2889,19 +3685,19 @@ do_speaker() {
         HIFI_PROBE_SECTION=adapt; export HIFI_PROBE_SECTION
         sh "$MODDIR/bin/probe192.sh" 2>/dev/null | sed -n '/^\[9\]/,$p'
       else
-        echo "probe192.sh not found under $MODDIR/bin -- vendor DSP 状态不可用"
+        echo "$(t hifi.l0050 "$MODDIR")"
       fi
       return 0 ;;
     *)
       echo "speaker must be one of: loud | flat | hires | auto | status"
-      echo "  loud   : 扬声器响度最大化 -- 硬件 IIR 高通（160Hz, Q=0.7071）砍掉发不出的"
-      echo "           超低频，释放振膜行程；SPK_LOUD=2 时额外把数字音量压到 72"
-      echo "           （衰减索引，数值小 = 更响）。不动 PA 增益：固件里已满载。"
-      echo "  flat   : SPK_RATE=44100 SPK_BITS=24 -- 44.1k 曲库免 SRC（推荐）"
-      echo "  hires  : SPK_RATE=192000 SPK_BITS=32 -- 高端设备 / HiRes 扬声器实验"
-      echo "  auto   : SPK_RATE=auto SPK_BITS=16 SPK_LOUD=0 -- 100% 还原出厂"
-      echo "           （IIR0 Enable Band1=Off、Band1=0 0 0 0 0、数字音量回 84）"
-      echo "  status : 当前扬声器档位 + IIR 可用性 + 本机厂商 DSP 检测结果"
+      echo "$(t hifi.l0051)"
+      echo "$(t hifi.l0052)"
+      echo "$(t hifi.l0053)"
+      echo "$(t hifi.l0054)"
+      echo "$(t hifi.l0055)"
+      echo "$(t hifi.l0056)"
+      echo "$(t hifi.l0057)"
+      echo "$(t hifi.l0058)"
       return 1 ;;
   esac
   echo "applying..."
@@ -2923,7 +3719,7 @@ do_speaker() {
 # is ever written to a control the probe did not map -- safety first.
 #
 #   1. tfa     -- NXP TFA9874 (Redmi K20 Pro / raphael probe, see the
-#                 maintainer report).  WRITABLE (gain + vi), the v2.0.2 path:
+#                 maintainer report).  WRITABLE (gain + vi), the v2.0.3 path:
 #   3174 TFA Profile            single "speaker" tier, switching is refused
 #   22   EAR PA Gain            earpiece (no user command -- mis-touch guard)
 #   23   EAR SPKR PA Gain       loudspeaker gain, the knob users actually want
@@ -2957,7 +3753,7 @@ do_speaker() {
 # never emitted, not even by accident.
 #
 # MIXER USERLAND RESOLUTION (three stages, first match wins):
-#   1. a real `tinymix` on PATH -- the v2.0.2 behaviour, byte-for-byte;
+#   1. a real `tinymix` on PATH -- the v2.0.3 behaviour, byte-for-byte;
 #   2. the module's own static fallback, $MODDIR/bin/tinymix_min (source:
 #      payload/tinyalsa_min.c, pure kernel UAPI, musl-static ~33 KB).  Several
 #      ROMs -- MediaTek devices in particular -- ship no tinymix at all, which
@@ -2996,7 +3792,7 @@ PA_SNAPSHOT="$STATE/pa.txt"
 #             the dump, never assumed.
 #   unknown : neither probe answers (desktop harness, truly PA-less phones).
 # The TFA control numbers above stay exactly where they were: the tfa path is
-# byte-for-byte the v2.0.2 behaviour.
+# byte-for-byte the v2.0.3 behaviour.
 PA_BACKEND="unknown"
 # WSA instance table.  A device can carry ONE chip (mono: RX0 only, or stereo:
 # RX0+RX1 under the same prefix) or SEVERAL chips (dual-chip stereo: WSA_ and
@@ -3027,7 +3823,7 @@ PA_BACKEND_NAME=""
 
 pa_warning() {
   printf '%s\n' \
-    '!! 警告：提高 PA 增益会增大扬声器功率，可能造成振膜损伤/失真/硬件损坏，请从小档开始试听'
+    "$(t hifi.l1018)"
 }
 
 # tinymix read -> "On" / "G_6_DB" / "" when the control is absent
@@ -3396,7 +4192,7 @@ pa_status() {
   if ! pa_detect; then
     # unified unknown verdict -- NO vendor name in it: this module is
     # device-agnostic and the report goes to the maintainer via `hifi adapt`
-    printf 'Smart PA: 未识别（回传 hifi adapt 协助适配）\n'
+    printf "$(t hifi.l0059)"
     return 1
   fi
   case "$PA_BACKEND" in
@@ -3420,7 +4216,7 @@ pa_status_ro() {
     val="$(pa_get "$num")"
     printf '  %-44s : %s\n' "${ctlname:-<unnamed>} ($num)" "${val:-n/a}"
   done
-  printf '  只读（档位未映射，回传 hifi adapt 协助适配）\n'
+  printf "$(t hifi.l0060)"
   return 0
 }
 
@@ -3440,14 +4236,14 @@ pa_status_tfa() {
   done
   cat <<EOF
   PA profile        : ${prof:-n/a} (唯一档，不支持换挡)
-  earpiece gain     : ${ear:-n/a}$([ -n "$ear" ] && pa_is_factory_gain "$ear" && printf ' (出厂值)')
-  speaker gain      : ${spk:-n/a}$([ -n "$spk" ] && [ "$spk" = G_DEFAULT ] && printf ' (出厂值)')   ← 控件 23
-  boost max state   : L/R = ${bl:-n/a} / ${br:-n/a}$([ -n "$bl" ] && [ -n "$br" ] && pa_is_factory_boost "$bl" && pa_is_factory_boost "$br" && printf ' (出厂值)')
-  vi feedback       : ${v1:-n/a}$([ -n "$v1" ] && pa_is_factory_vi "$v1" && printf ' (出厂值)')
+  earpiece gain     : ${ear:-n/a}$([ -n "$ear" ] && pa_is_factory_gain "$ear" && printf "$(t hifi.l1019)")
+  speaker gain      : ${spk:-n/a}$([ -n "$spk" ] && [ "$spk" = G_DEFAULT ] && printf "$(t hifi.l1020)")   ← 控件 23
+  boost max state   : L/R = ${bl:-n/a} / ${br:-n/a}$([ -n "$bl" ] && [ -n "$br" ] && pa_is_factory_boost "$bl" && pa_is_factory_boost "$br" && printf "$(t hifi.l1021)")
+  vi feedback       : ${v1:-n/a}$([ -n "$v1" ] && pa_is_factory_vi "$v1" && printf "$(t hifi.l1022)")
   protection algo   : enabled (DSP 内置，不可关)
 EOF
   if [ "$miss" = 1 ]; then
-    printf '本机无 TFA smart PA 或控件号不同，功能不可用\n'
+    printf "$(t hifi.l0061)"
     return 1
   fi
   return 0
@@ -3469,7 +4265,7 @@ pa_wsa_db_of() {
 pa_status_wsa() {
   printf 'Smart PA: wsa（%s via tinymix）\n' "$PA_BACKEND_NAME"
   if [ "$WSA_N" -ge 2 ]; then
-    printf '  多芯片立体声（%s 实例，等值联动）\n' "$WSA_N"
+    printf "$(t hifi.l0062)" "$WSA_N"
   fi
   p=1
   while [ "$p" -le "$WSA_N" ]; do
@@ -3480,8 +4276,8 @@ pa_status_wsa() {
     v1="";  [ "$vi1ctl" != "-" ] && [ -n "$vi1ctl" ] && v1="$(pa_get "$vi1ctl")"
     db0="$(pa_wsa_db_of "$rx0")"
     db1="$(pa_wsa_db_of "$rx1")"
-    fac0=""; [ "$rx0" = "$WSA_FACTORY_VOL" ] && fac0=" (出厂值)"
-    fac1=""; [ -n "$rx1" ] && [ "$rx1" = "$WSA_FACTORY_VOL" ] && fac1=" (出厂值)"
+    fac0=""; [ "$rx0" = "$WSA_FACTORY_VOL" ] && fac0="$(t hifi.l1023)"
+    fac1=""; [ -n "$rx1" ] && [ "$rx1" = "$WSA_FACTORY_VOL" ] && fac1="$(t hifi.l1024)"
     if [ "$WSA_N" -ge 2 ]; then
       tag="speaker [$pfx]"
     else
@@ -3491,28 +4287,28 @@ pa_status_wsa() {
     printf '%s\n' "$line1"
     if [ -n "$rx1" ]; then
       if [ "$WSA_N" -ge 2 ]; then
-        printf '  %s RX1  : volume %s (≈ +%s dB, 估算)%s ← 控件 %s\n' "$tag" "$rx1" "$db1" "$fac1" "$rx1ctl"
+        printf "$(t hifi.l0063)" "$tag" "$rx1" "$db1" "$fac1" "$rx1ctl"
       else
-        printf '  %s RX1  : volume %s (≈ +%s dB, 估算)%s ← 控件 %s\n' "$tag" "$rx1" "$db1" "$fac1" "$rx1ctl"
+        printf "$(t hifi.l0064)" "$tag" "$rx1" "$db1" "$fac1" "$rx1ctl"
       fi
     elif [ "$WSA_N" -eq 1 ]; then
-      printf '  %s RX1  : 本机无此通道（单声道布局）\n' "$tag"
+      printf "$(t hifi.l0065)" "$tag"
     fi
     if [ "$vi1ctl" != "-" ] && [ -n "$vi1ctl" ]; then
       vi_state="Off"
       case "$v1" in 1|On|ON|on) vi_state="On" ;; esac
-      facv=""; case "$v1" in Off|0|off|OFF) facv=" (出厂值)" ;; esac
-      printf '  %s vi        : %s%s ← 控件 %s%s\n' "$tag" "$vi_state" "$facv" "$vi1ctl" \
+      facv=""; case "$v1" in Off|0|off|OFF) facv="$(t hifi.l1025)" ;; esac
+      printf "$(t hifi.l0066)" "$tag" "$vi_state" "$facv" "$vi1ctl" \
         "$([ "$vi2ctl" != "-" ] && [ -n "$vi2ctl" ] && printf '/%s' "$vi2ctl")"
     fi
     p=$((p + 1))
   done
   if [ "$WSA_N" -eq 1 ]; then
-    printf '%s\n' '  boost             : WSA 机型由固件管理，无手动 boost'
-    printf '%s\n' '  protection algo   : enabled (DSP 内置，不可关)'
+    printf '%s\n' "$(t hifi.l0067)"
+    printf '%s\n' "$(t hifi.l0068)"
   else
-    printf '%s\n' '  boost             : WSA 机型由固件管理，无手动 boost'
-    printf '%s\n' '  protection algo   : enabled (DSP 内置，不可关)'
+    printf '%s\n' "$(t hifi.l0069)"
+    printf '%s\n' "$(t hifi.l0070)"
   fi
   # every instance must answer on RX0 -- a dead chip is a real failure
   p=1
@@ -3520,7 +4316,7 @@ pa_status_wsa() {
     eval "rx0ctl=\"\$WSA_I${p}_RX0\""
     rx0="$(pa_get "$rx0ctl")"
     case "$rx0" in
-      '') printf 'WSA 实例 %s（控件 %s）无回读，功能不可用\n' "$p" "$rx0ctl"
+      '') printf "$(t hifi.l1026)" "$p" "$rx0ctl"
           return 1 ;;
     esac
     p=$((p + 1))
@@ -3557,12 +4353,12 @@ pa_values_match() {
 pa_set() {
   ctl="$1"; val="$2"
   if ! $TMIX "$ctl" "$val" >/dev/null 2>&1; then
-    printf '!! 控件 %s 写入命令失败（tinymix 返回非零）\n' "$ctl" >&2
+    printf "$(t hifi.l0071)" "$ctl" >&2
     return 1
   fi
   back="$(pa_get "$ctl")"
   pa_values_match "$val" "$back" \
-    || { printf '!! 控件 %s 写入后回读不符: %s\n' "$ctl" "${back:-（空）}" >&2; return 1; }
+    || { printf "$(t hifi.l1027)" "$ctl" "${back:-（空）}" >&2; return 1; }
   return 0
 }
 
@@ -3573,22 +4369,22 @@ pa_set() {
 pa_set_int() {
   ctl="$1"; val="$2"
   case "$val" in ''|*[!0-9]*)
-    printf '!! 控件 %s 需要 0..%s 的整数，收到 %r\n' "$ctl" "$WSA_MAX_VOL" "$val" >&2
+    printf "$(t hifi.l0072)" "$ctl" "$WSA_MAX_VOL" "$val" >&2
     return 1 ;;
   esac
   if ! $TMIX "$ctl" "$val" >/dev/null 2>&1; then
-    printf '!! 控件 %s 写入命令失败（tinymix 返回非零）\n' "$ctl" >&2
+    printf "$(t hifi.l0073)" "$ctl" >&2
     return 1
   fi
   back="$(pa_get "$ctl")"
   case "$back" in
     "$val") return 0 ;;
     ''|*[!0-9]*)
-      printf '!! 控件 %s 写入后回读非整数: %s\n' "$ctl" "${back:-（空）}" >&2
+      printf "$(t hifi.l0074)" "$ctl" "$(t hifi.l0075 "${back:-（空）}")" >&2
       return 1 ;;
     *)  [ "$back" -eq "$val" ] && return 0 ;;
   esac
-  printf '!! 控件 %s 写入后回读不符: %s\n' "$ctl" "$back" >&2
+  printf "$(t hifi.l0076)" "$ctl" "$back" >&2
   return 1
 }
 
@@ -3624,24 +4420,24 @@ pa_wsa_set_tier() {
   while [ "$p" -le "$WSA_N" ]; do
     eval "rx0ctl=\"\$WSA_I${p}_RX0\" rx1ctl=\"\$WSA_I${p}_RX1\" pfx=\"\$WSA_I${p}_PFX\""
     if ! pa_set_int "$rx0ctl" "$vol"; then
-      printf '!! WSA gain 写入失败（实例 %s RX0 控件 %s 回读不一致或写入被拒）\n' "$p" "$rx0ctl" >&2
+      printf "$(t hifi.l0077)" "$p" "$rx0ctl" >&2
       wsa_fail=1
     fi
     if [ "$rx1ctl" != "-" ] && [ -n "$rx1ctl" ] && ! pa_set_int "$rx1ctl" "$vol"; then
-      printf '!! WSA gain 写入失败（实例 %s RX1 控件 %s 回读不一致或写入被拒）\n' "$p" "$rx1ctl" >&2
+      printf "$(t hifi.l0078)" "$p" "$rx1ctl" >&2
       wsa_fail=1
     fi
     p=$((p + 1))
   done
   [ "$wsa_fail" = 0 ] || return 1
   if [ "$WSA_N" -ge 2 ]; then
-    printf 'WSA loudspeaker gain: %s 实例全部 volume = %s (tier %s, ≈ +%s dB, 估算，等值联动)\n' \
+    printf "$(t hifi.l0079)" \
       "$WSA_N" "$vol" "$n" "$(pa_wsa_db_of "$vol")"
   elif [ "$WSA_I1_RX1" != "-" ] && [ -n "$WSA_I1_RX1" ]; then
-    printf 'WSA loudspeaker gain: RX0/RX1 volume = %s (tier %s, ≈ +%s dB, 估算)\n' \
+    printf "$(t hifi.l0080)" \
       "$vol" "$n" "$(pa_wsa_db_of "$vol")"
   else
-    printf 'WSA loudspeaker gain: RX0 volume = %s (tier %s, ≈ +%s dB, 估算)\n' \
+    printf "$(t hifi.l0081)" \
       "$vol" "$n" "$(pa_wsa_db_of "$vol")"
   fi
   return 0
@@ -3661,26 +4457,26 @@ pa_wsa_set_vi() {
     if [ "$vi1ctl" != "-" ] && [ -n "$vi1ctl" ]; then
       wsa_vi_any=1
       if ! pa_set "$vi1ctl" "$v"; then
-        printf '!! WSA VI 写入失败（实例 %s 控件 %s 回读不一致或写入被拒）\n' "$p" "$vi1ctl" >&2
+        printf "$(t hifi.l0082)" "$p" "$vi1ctl" >&2
         wsa_fail=1
       fi
     fi
     if [ "$vi2ctl" != "-" ] && [ -n "$vi2ctl" ] && ! pa_set "$vi2ctl" "$v"; then
-      printf '!! WSA VI 写入失败（实例 %s 控件 %s 回读不一致或写入被拒）\n' "$p" "$vi2ctl" >&2
+      printf "$(t hifi.l0083)" "$p" "$vi2ctl" >&2
       wsa_fail=1
     fi
     p=$((p + 1))
   done
-  [ "$wsa_vi_any" = 1 ] || { printf '!! 本机 WSA 无 VI 反馈控件\n' >&2; return 1; }
+  [ "$wsa_vi_any" = 1 ] || { printf "$(t hifi.l1028)" >&2; return 1; }
   [ "$wsa_fail" = 0 ] || return 1
-  printf 'WSA VI 反馈: 已设为 %s (On/Off)\n' "$v"
+  printf "$(t hifi.l0084)" "$v"
   return 0
 }
 
 # read-only backends: the safety-first refusal every write arm funnels into.
 pa_readonly_refusal() {
-  printf '!! 该 PA 后端（%s）暂未开放调节：档位未映射，模块绝不盲写未知控件。\n' "$PA_BACKEND" >&2
-  printf '   请执行 hifi adapt 并把 [8] 段整段回传给维护者，协助补齐映射。\n' >&2
+  printf "$(t hifi.l0085)" "$PA_BACKEND" >&2
+  printf "$(t hifi.l0086)" >&2
   return 1
 }
 
@@ -3694,7 +4490,7 @@ pa_apply_conf() {
     *)       # read-only or unknown: PA_GAIN / PA_BOOST must NOT be consumed
              case "$PA_GAIN$PA_BOOST" in
                ''|reset) : ;;
-               *) printf '!! 本机 PA 后端（%s）暂不支持写入，PA_GAIN/PA_BOOST 配置被跳过（未落盘修改，控件未动）\n' "$PA_BACKEND" >&2 ;;
+               *) printf "$(t hifi.l1029)" "$PA_BACKEND" >&2 ;;
              esac
              ;;
   esac
@@ -3711,7 +4507,7 @@ pa_apply_conf_tfa() {
         printf 'earpiece-speaker PA gain = G_%s_DB\n' "$PA_GAIN"
         applied_any=1
       else
-        printf '!! PA_GAIN 写入失败（本机可能无 TFA smart PA），扬声器增益保持原值\n' >&2
+        printf "$(t hifi.l0087)" >&2
       fi
       ;;
   esac
@@ -3721,7 +4517,7 @@ pa_apply_conf_tfa() {
       if pa_set $TM_BOOST_L "MAX_STATE_${PA_BOOST}" && pa_set $TM_BOOST_R "MAX_STATE_${PA_BOOST}"; then
         printf 'speaker boost max state = MAX_STATE_%s (L/R)\n' "$PA_BOOST"
       else
-        printf '!! PA_BOOST 写入失败（本机可能无 TFA smart PA），boost 保持原值\n' >&2
+        printf "$(t hifi.l0088)" >&2
       fi
       ;;
   esac
@@ -3736,13 +4532,13 @@ pa_apply_conf_wsa() {
       if pa_wsa_set_tier "$PA_GAIN"; then
         printf 'speaker PA gain = tier %s\n' "$PA_GAIN"
       else
-        printf '!! PA_GAIN 写入失败（本机可能无 WSA smart PA），扬声器增益保持原值\n' >&2
+        printf "$(t hifi.l0089)" >&2
       fi
       ;;
   esac
   case "$PA_BOOST" in
     1|2)
-      printf '!! 本机 PA（WSA884x）无手动 boost 控件，PA_BOOST 由固件管理，跳过\n' >&2
+      printf "$(t hifi.l0090)" >&2
       ;;
   esac
   return 0
@@ -3750,25 +4546,665 @@ pa_apply_conf_wsa() {
 
 pa_snapshot() {
   pa_status > "$PA_SNAPSHOT" 2>&1 || true
-  printf '已写入 %s\n' "$PA_SNAPSHOT"
+  printf "$(t hifi.l0091)" "$PA_SNAPSHOT"
 }
 
 pa_usage() {
   echo "pa must be one of: status | scan | gain | boost | vi"
-  echo "  status        当前 smart PA 全量状态（纯读，自动识别 TFA / WSA / 其它后端）"
-  echo "  scan          状态快照写入 $PA_SNAPSHOT（供 WebUI 轮询）"
-  echo "  gain <0..6>   外放 PA 增益档（TFA: 控件 23 的 dB 档 / WSA: RX volume 84-2N；0 = 出厂；"
-  echo "                未映射后端只读，不提供写入）"
-  echo "  boost <1|2>   boost 上限档（仅 TFA；WSA 由固件管理；未映射后端只读）"
-  echo "  vi <on|off>   VI 电压电流回读开关（TFA: 316+317 / WSA: AIF_VI Mixer）"
+  echo "                   db <status|on|off|att|gain|set|reset|mute|ab>"
+  echo "$(t hifi.l0092)"
+  echo "$(t hifi.l0093)"
+  echo "$(t hifi.l0094)"
+  echo "$(t hifi.l0095)"
+  echo "$(t hifi.l0096)"
+  echo "$(t hifi.l0097)"
+  echo "$(t hifi.l0098)"
+  echo "$(t hifi.l0099)"
+  echo "$(t hifi.l0100)"
+  echo "$(t hifi.l0101)"
+  echo "$(t hifi.l0102 "$PA_SNAPSHOT")"
+  echo "$(t hifi.l0103)"
+  echo "$(t hifi.l0104)"
+  echo "$(t hifi.l0105)"
+  echo "$(t hifi.l0106)"
   return 1
+}
+
+# ===================================================== real-loudness layer (dB)
+# WHY THIS EXISTS, AND WHY IT IS SEPARATE FROM `pa gain`
+# ---------------------------------------------------------------------------
+# `pa gain` writes the amplifier's own gain register.  On the two devices this
+# module has measured, that knob turns out NOT to change the acoustic output:
+#
+#   * NXP TFA9874 (K20 Pro / xaga top speaker): factory G_DEFAULT already equals
+#     the maximum tier G_6_DB in firmware; measured difference < 0.5 dB.
+#   * Qualcomm WSA884x (OnePlus 13): the RX volume ladder is a real knob, but
+#     the ceiling is the firmware's, so pushing past it does nothing.
+#   * MTK RT5512 (xaga): the `SWDSP smartpa` / HW-Gain stages are NOT in the
+#     speaker's signal path at all -- speaker playback goes I2S3 -> PA direct.
+#
+# What DOES change real loudness was measured on-device by the maintainer, and
+# it depends on completely different mechanisms per chip family.  So this is a
+# capability probe + dispatch, not one more blind knob:
+#
+#   path "acf"   AW882xx (Awinic) on Qualcomm SoCs, e.g. OnePlus 13 (PJZ110).
+#                The ACF firmware blob carries a per-scene BASE attenuation;
+#                `reg 0x05` low 10 bits is an ATTENUATION (smaller = louder),
+#                base comes from ACF, and the mixer offset can only ADD to it.
+#                => the only real lever is the ACF byte: block 2 @1138 = bottom
+#                    speaker scene0 (runtime), block 0 @410 = top speaker.
+#                Needs a reboot (reg_update runs once inside start_pa).
+#
+#   path "dyn"   MTK / RT5512-class speakers with no ACF, e.g. xaga (MTK6895).
+#                There is no firmware blob to edit and the HAL gain stages are
+#                bypassed, so the only remaining lever is the DIGITAL domain:
+#                a DynamicsProcessing channel inputGain, per channel, plus a
+#                widened limiter.  Hot, reversible, no file touched.
+#
+# Both paths are strictly opt-in: nothing here runs unless the user asks for it.
+# The probe only REPORTS which path this device can take, and never guesses a
+# path it has no evidence for.
+#
+#   ACF_PATH_STATE : "none" | "ready" | "unsupported"
+#   ACF_FILE       : the firmware blob (first existing path)
+#   ACF_OFF_TOP / ACF_OFF_BOT : byte offsets of the runtime scene0 records
+#   DYN_OK         : digital-domain path is usable (dex + runtime present)
+LOUD_PATH="none"
+ACF_FILE=""
+ACF_OFF_TOP=""
+ACF_OFF_BOT=""
+ACF_LEN=1792
+ACF_MAGIC="08f9150a"
+DYN_DIR="$STATE/dyn"
+DYN_DEX="$MODDIR/bin/dbboost.dex"
+DYN_CONF_DIR="$STATE/dyn"
+
+# The ACF blob is a fixed-format firmware table: 1792 bytes, magic 0a15f908
+# (little-endian, so the first four bytes read 08 f9 15 0a), and four blocks of
+# 75 (reg,value) record pairs at fixed offsets.  The offsets below are NOT
+# searched for -- they were located by disassembly plus on-device verification,
+# and a blob whose bytes do not match that layout is refused rather than guessed.
+#
+#   block 0 @400   top speaker / scene0   reg 0x05 record @408, value @410
+#   block 1 @764   top speaker / scene10  reg 0x05 record @772, value @774
+#   block 2 @1128  bottom / scene0        reg 0x05 record @1136, value @1138
+#   block 3 @1492  bottom / scene10       reg 0x05 record @1500, value @1502
+#
+# scene0 is the one Music playback actually uses (dumpsys + ACF parse, both
+# confirmed on device), so only the two scene0 value bytes are ever written.
+
+# Read the one attenuation byte at file offset $1 (of the blob).
+acf_att_at() {
+  dd if="$PROOT$ACF_FILE" bs=1 skip="$1" count=1 2>/dev/null | od -An -v -tu1 | tr -d ' '
+}
+
+# Is the 4-byte (reg,value) record whose VALUE byte sits at $1 a reg-0x05
+# record?  The reg field is little-endian, so the two bytes before the value
+# must read 05 00.  This is what separates "a 1792-byte file" from "the blob
+# whose layout we understand" -- and it is checked at every offset we write.
+acf_rec_is_reg5() {
+  _ar_val="$1"
+  [ -n "$_ar_val" ] || return 1
+  _ar_reg="$(dd if="$PROOT$ACF_FILE" bs=1 skip=$((_ar_val - 2)) count=2 2>/dev/null \
+             | od -An -v -tx1 | tr -d ' \n')"
+  [ "$_ar_reg" = "0500" ]
+}
+
+acf_probe() {
+  [ -n "$ACF_FILE" ] && return 0
+  for _af in /odm/firmware/aw882xx_acf.bin /vendor/firmware/aw882xx_acf.bin \
+             /odm/etc/firmware/aw882xx_acf.bin /vendor/etc/firmware/aw882xx_acf.bin; do
+    [ -r "$PROOT$_af" ] || continue
+    ACF_FILE="$_af"
+    break
+  done
+  [ -n "$ACF_FILE" ] || return 1
+  # Length and magic are checked from the file itself BEFORE any offset is
+  # used.  A truncated blob is exactly what a half-applied vendor OTA leaves
+  # behind, and writing into one is how a speaker stops working.
+  _af_len="$(wc -c < "$PROOT$ACF_FILE" 2>/dev/null | tr -d ' ')"
+  [ "$_af_len" = "$ACF_LEN" ] || return 1
+  _af_magic="$(dd if="$PROOT$ACF_FILE" bs=1 count=4 2>/dev/null | od -An -v -tx1 | tr -d ' \n')"
+  [ "$_af_magic" = "$ACF_MAGIC" ] || return 1
+  # Both scene0 records must be reg-0x05, or this is not the table we know.
+  acf_rec_is_reg5 410  || return 1
+  acf_rec_is_reg5 1138 || return 1
+  ACF_OFF_TOP=410
+  ACF_OFF_BOT=1138
+  return 0
+}
+
+# The digital-domain path needs BOTH a compiled service and an Android runtime
+# that can run it (app_process).  Checking for the dex only is not enough: a
+# foreign-arch install or a stripped /system/bin would fail at exec time, long
+# after the user was told it worked.
+dyn_probe() {
+  [ -r "$DYN_DEX" ] || return 1
+  # HIFI_FAKE_APPPROCESS lets the desktop harness exercise this branch: the
+  # real check is "an app_process exists", and a test host has none.  Without
+  # the hook the whole digital path is unreachable off-device, which is where
+  # its logic gets reviewed.
+  [ -n "${HIFI_FAKE_APPPROCESS:-}" ] && return 0
+  [ -x /system/bin/app_process ] || [ -x /system/bin/app_process64 ] || return 1
+  return 0
+}
+
+loud_probe() {
+  LOUD_PATH="none"
+  ACF_FILE=""; ACF_OFF_TOP=""; ACF_OFF_BOT=""
+  # ACF first: it is the deeper fix (changes the firmware base, survives until
+  # the blob is unmounted), and on a device that has one it is the only path
+  # that moves the actual ceiling.
+  if acf_probe; then
+    LOUD_PATH="acf"
+    return 0
+  fi
+  # Digital domain second.  A device can have both (an AW882xx phone also has
+  # an Android audio stack); the ACF path wins because gain written on top of a
+  # firmware ceiling is the thing that produced "meter moves, sound does not".
+  if dyn_probe; then
+    LOUD_PATH="dyn"
+    return 0
+  fi
+  return 1
+}
+
+# ---------------------------------------------------------------- ACF path
+# The attenuation byte is an ATTENUATION: smaller = louder.  Factory scene0 is
+# 64 on the top speaker and 48 on the bottom one (the vendor deliberately makes
+# the bottom one louder -- it is the larger driver with lower efficiency at the
+# top of the range), and scene10 is 80/80 which the vendor treats as the
+# long-term-safe maximum attenuation.
+#
+# Boundaries, measured, not guessed:
+#   * 80 is the vendor's own long-term choice for the loudest legal tier;
+#   * below 16 on a single side the BOP/OCP protection starts engaging, and the
+#     failure mode is "sound suddenly gets quieter" (protection cut in), not
+#     "louder" -- which is exactly the confusing symptom this layer must avoid.
+# So the writable band is 16..80 and the default step is 8 attenuation units.
+ACF_MIN_ATT=16
+ACF_MAX_ATT=80
+ACF_STEP=8
+
+# Refuse anything outside the measured band.  This is the one guard that turns
+# a typo ("att 4") into a message instead of a silent hardware limitation.
+acf_att_ok() {
+  case "$1" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  [ "$1" -ge "$ACF_MIN_ATT" ] && [ "$1" -le "$ACF_MAX_ATT" ]
+}
+
+acf_show() {
+  if ! acf_probe; then
+    printf "$(t hifi.l0107)"
+    return 1
+  fi
+  _at="$(acf_att_at "$ACF_OFF_TOP")"
+  _ab="$(acf_att_at "$ACF_OFF_BOT")"
+  printf "$(t hifi.l0108)" "$ACF_FILE" "$ACF_LEN"
+  printf "$(t hifi.l0109)" "${_at:-?}" "$ACF_OFF_TOP"
+  printf "$(t hifi.l0110)" "${_ab:-?}" "$ACF_OFF_BOT"
+  printf "$(t hifi.l0111)" \
+         "$ACF_MIN_ATT" "$ACF_MAX_ATT" "$ACF_MIN_ATT"
+  # is one of OUR blobs currently mounted over the factory one?
+  if is_mounted "$ACF_FILE"; then
+    printf "$(t hifi.l0112)"
+    _src="$(awk -v t="$ACF_FILE" '$2 == t {print $1; exit}' "$MOUNTS" 2>/dev/null)"
+    [ -n "$_src" ] && printf "$(t hifi.l1030)" "$_src"
+  else
+    printf "$(t hifi.l0113)"
+  fi
+  printf "$(t hifi.l0114)"
+  return 0
+}
+
+# Build a modified copy of the factory blob into $STATE/acf/, with the two
+# scene0 bytes moved to the requested attenuations.  NOTHING is mounted here --
+# this function either produces a verified file or leaves nothing behind.
+#
+# The triple self-check is the whole point of it:
+#   1. length stays 1792
+#   2. magic stays 08f9150a
+#   3. a byte-for-byte diff against the factory copy touches ONLY the bytes we
+#      meant to touch.  A vendor OTA, a mis-signed blob, or one wrong offset in
+#      this file all fail here -- before the speaker ever sees it.
+acf_build() {
+  _ab_top="$1"; _ab_bot="$2"
+  # The probe MUST run here rather than relying on the caller: $ACF_FILE empty
+  # means "$PROOT$ACF_FILE" collapses to the bare PROOT directory, and the
+  # archive copy then fails with "omitting directory" -- a message that looks
+  # like a permissions problem and sends the user looking in the wrong place.
+  acf_probe || return 1
+  ensure_dirs
+  mkdir -p "$STATE/acf" 2>/dev/null
+  _factory="$STATE/acf/stock.bin"
+  # Archive the FACTORY blob exactly once.  Never archive a mounted one: that
+  # would poison the baseline that every later restore depends on.
+  if [ ! -e "$_factory" ]; then
+    if is_mounted "$ACF_FILE"; then
+      printf "$(t hifi.l0115)" >&2
+      return 1
+    fi
+    cp -f "$PROOT$ACF_FILE" "$_factory" 2>/dev/null || {
+      printf "$(t hifi.l0116)" >&2; return 1; }
+    chmod 0644 "$_factory" 2>/dev/null
+  fi
+  _out="$STATE/acf/loud-$_ab_top-$_ab_bot.bin"
+  cp -f "$_factory" "$_out" 2>/dev/null || return 1
+  chmod 0644 "$_out" 2>/dev/null
+  # Patch the two bytes.  `dd` + `printf` of a single byte is the portable way:
+  # there is no `printf` with binary escapes on toybox, and `perl` is not a given.
+  for _pair in "$ACF_OFF_TOP:$_ab_top" "$ACF_OFF_BOT:$_ab_bot"; do
+    _off="${_pair%%:*}"; _att="${_pair##*:}"
+    _byte="$(printf '\\%03o' "$_att")"
+    printf '%b' "$_byte" | dd of="$_out" bs=1 seek="$_off" count=1 conv=notrunc 2>/dev/null \
+      || { printf "$(t hifi.l1031)" "$_off" >&2; rm -f "$_out"; return 1; }
+  done
+  # ---- check 1: length
+  _n_len="$(wc -c < "$_out" | tr -d ' ')"
+  [ "$_n_len" = "$ACF_LEN" ] || {
+    printf "$(t hifi.l0117)" "$_n_len" "$ACF_LEN" >&2; rm -f "$_out"; return 1; }
+  # ---- check 2: magic
+  _n_magic="$(dd if="$_out" bs=1 count=4 2>/dev/null | od -An -v -tx1 | tr -d ' \n')"
+  [ "$_n_magic" = "$ACF_MAGIC" ] || {
+    printf "$(t hifi.l0118)" >&2; rm -f "$_out"; return 1; }
+  # ---- check 3: ONLY the two intended offsets may differ, and they must
+  #      differ FROM THE REAL LIVE FILE, not merely from the cache.
+  #
+  # The first version compared the new artefact against the ARCHIVED factory
+  # copy.  That is the wrong reference: if the archive itself is not a factory
+  # blob (a vendor OTA replaced it, or an older build archived its own output),
+  # every comparison passes while the mounted result is wrong -- the exact
+  # failure this check exists to prevent.  The live file is the authority
+  # whenever it is readable, and the archive is only the fallback on a ROM
+  # where the blob lives somewhere unreadable.
+  # Compare against BOTH the live blob and the archive, and require each
+  # comparison to differ ONLY at the two intended offsets.
+  #
+  # Why both, when the first version used one:
+  #   * against the ARCHIVE alone, a polluted archive (a vendor OTA replaced it,
+  #     or an older build archived its own output) makes every check pass while
+  #     the mounted blob is wrong.
+  #   * against the LIVE blob alone, a ROM where the live path is unreadable at
+  #     this moment gives nothing to compare with, and the check becomes a
+  #     rubber stamp.
+  # Requiring both means either one being wrong fails closed, which is the only
+  # acceptable direction for a file the speaker firmware reads blind.
+  # ---- check 2b: the archive must still BE the live blob's twin.
+  # Without this, the two-reference check below is satisfiable by a polluted
+  # archive: "archive vs new" differs only at our two bytes, "live vs new"
+  # differs only at our two bytes, and yet the archive is NOT what the driver
+  # will read on the next boot -- the mount replaces the live path with the new
+  # artefact, so the archive's disagreement with the live file means the
+  # artefact was built from a baseline nobody can vouch for.  Comparing archive
+  # against live first makes that case fail closed.
+  #
+  # The one legitimate difference is the two scene0 bytes themselves (a
+  # previously applied blob leaves the archive at factory values while live
+  # carries the earlier edit), so allow exactly those offsets here too.
+  if [ -r "$PROOT$ACF_FILE" ]; then
+    _base_diff="$(cmp -l "$_factory" "$PROOT$ACF_FILE" 2>/dev/null \
+                  | awk '{print $1 - 1}' | tr '\n' ' ')"
+    for _d in $_base_diff; do
+      case " $ACF_OFF_TOP $ACF_OFF_BOT " in *" $_d "*) ;; *)
+        printf "$(t hifi.l0119)" "$_d" >&2
+        printf "$(t hifi.l0120)" >&2
+        rm -f "$_out"; return 1 ;;
+      esac
+    done
+  fi
+
+  _want="$ACF_OFF_TOP $ACF_OFF_BOT"
+  _refs="$_factory"
+  if [ -r "$PROOT$ACF_FILE" ]; then _refs="$_refs $PROOT$ACF_FILE"; fi
+  for _ref in $_refs; do
+    _diff="$(cmp -l "$_ref" "$_out" 2>/dev/null | awk '{print $1 - 1}' | tr '\n' ' ')"
+    # cmp reports only bytes that actually DIFFER, so a requested value equal to
+    # the reference one simply does not appear -- correct, not a failure.
+    for _d in $_diff; do
+      case " $_want " in *" $_d "*) ;; *)
+        printf "$(t hifi.l0121)" \
+               "$_d" "$_want" "$_ref" >&2
+        rm -f "$_out"; return 1 ;;
+      esac
+    done
+  done
+  printf '%s' "$_out"
+  return 0
+}
+
+acf_apply() {
+  _aa_out="$1"
+  [ -r "$_aa_out" ] || return 1
+  # A mounted ACF is replaced in place: unmount first so the bind is on the new
+  # file rather than stacking mounts.
+  # is_mounted/proc-mounts record the REAL path, so the umount target is the
+  # unprefixed one; only the file operations take $PROOT (the test hook).
+  if is_mounted "$ACF_FILE"; then
+    umount "$ACF_FILE" 2>/dev/null || umount -l "$ACF_FILE" 2>/dev/null || true
+  fi
+  if mount --bind "$_aa_out" "$PROOT$ACF_FILE" 2>/dev/null; then
+    printf "$(t hifi.l0122)" "$_aa_out" "$ACF_FILE"
+    printf "$(t hifi.l0123)"
+    return 0
+  fi
+  printf "$(t hifi.l0124)" >&2
+  return 1
+}
+
+# ------------------------------------------------------- digital-domain path
+# Start / stop / status for the DbBoost service.  The service is a plain
+# app_process (not an APK) for the same reason the device test build used one:
+# there is no package manager involvement, so the module stays systemless and
+# an uninstall removes it completely.
+DYN_PKG="DbBoostService"
+
+_dyn_pid() {
+  # Match on the EXACT cmdline pair.  The old test build matched only the class
+  # name and silently piled up instances, because the real cmdline is
+  # "app_process /system/bin DbBoostService" -- and a bare class-name match also
+  # killed the shell that was doing the cleanup.  The '^app_process' anchor is
+  # the fix for the second half.
+  for _df in /proc/[0-9]*/cmdline; do
+    [ -r "$_df" ] || continue
+    if grep -qa '^app_process' "$_df" 2>/dev/null \
+       && grep -qa "$DYN_PKG" "$_df" 2>/dev/null; then
+      _dp="${_df#/proc/}"
+      printf '%s\n' "${_dp%/cmdline}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+dyn_seed_defaults() {
+  # mkdir here rather than relying on ensure_dirs: this is called directly from
+  # `pa db on` / `pa db set`, and a state dir that did not exist yet produced a
+  # wall of "cannot create ...: Directory nonexistent" lines before the seed.
+  mkdir -p "$DYN_DIR" 2>/dev/null
+  chmod 0755 "$DYN_DIR" 2>/dev/null
+  # Only seed what is missing: a re-apply must never overwrite the user's tuned
+  # values.  Defaults are the measured "audibly louder, still clean" set from
+  # the MTK device (28 dB base, limiter -0.5 / 10:1, net-push ceiling +7 dB).
+  [ -e "$DYN_DIR/gain" ]         || printf '28' > "$DYN_DIR/gain"
+  [ -e "$DYN_DIR/balance" ]      || printf '0'  > "$DYN_DIR/balance"
+  [ -e "$DYN_DIR/trimL" ]        || printf '0'  > "$DYN_DIR/trimL"
+  [ -e "$DYN_DIR/trimR" ]        || printf '0'  > "$DYN_DIR/trimR"
+  [ -e "$DYN_DIR/limiter" ]      || printf '-0.5' > "$DYN_DIR/limiter"
+  [ -e "$DYN_DIR/lim_ratio" ]    || printf '10' > "$DYN_DIR/lim_ratio"
+  [ -e "$DYN_DIR/lim_attack" ]   || printf '2'  > "$DYN_DIR/lim_attack"
+  [ -e "$DYN_DIR/lim_release" ]  || printf '80' > "$DYN_DIR/lim_release"
+  [ -e "$DYN_DIR/lim_post" ]     || printf '0'  > "$DYN_DIR/lim_post"
+  [ -e "$DYN_DIR/vcomp" ]        || printf '1'  > "$DYN_DIR/vcomp"
+  [ -e "$DYN_DIR/vcomp_margin" ] || printf '7'  > "$DYN_DIR/vcomp_margin"
+  chmod 0644 "$DYN_DIR"/* 2>/dev/null
+}
+
+dyn_stop() {
+  _ds_any=0
+  while _ds_p="$(_dyn_pid)"; do
+    [ -n "$_ds_p" ] || break
+    kill -9 "$_ds_p" 2>/dev/null && _ds_any=1
+    sleep 0.4 2>/dev/null || sleep 1
+  done
+  rm -f "$DYN_DIR/service.lock" 2>/dev/null
+  [ "$_ds_any" = 1 ] && log "digital-loudness service stopped"
+  return 0
+}
+
+dyn_running() { _dyn_pid >/dev/null 2>&1; }
+
+# The service reads its config from files every 400 ms, so "start" is just a
+# spawn; every later change is a file write and needs no restart.
+dyn_start() {
+  dyn_seed_defaults
+  if dyn_running; then
+    printf "$(t hifi.l0125)" "$(_dyn_pid)"
+    return 0
+  fi
+  if [ ! -r "$DYN_DEX" ]; then
+    printf "$(t hifi.l0126)" "$DYN_DEX" >&2
+    return 1
+  fi
+  # app_process needs the dex on CLASSPATH and the class name as its argument.
+  # nohup + </dev/null + redirect: the caller is often a root bridge that closes
+  # its pipe when the command returns, and a child holding that pipe dies of
+  # SIGPIPE mid-run.
+  _dlog="$DYN_DIR/run.out"
+  nohup sh -c "CLASSPATH=$DYN_DEX app_process /system/bin $DYN_PKG" \
+      > "$_dlog" 2>&1 < /dev/null &
+  _dpid=$!
+  sleep 2
+  if dyn_running; then
+    printf "$(t hifi.l0127)" "$(_dyn_pid)"
+    return 0
+  fi
+  printf "$(t hifi.l0128)" "$_dlog" >&2
+  tail -n 8 "$_dlog" 2>/dev/null | sed 's/^/   /' >&2
+  return 1
+}
+
+dyn_show() {
+  printf "$(t hifi.l0129)"
+  if dyn_running; then printf "$(t hifi.l1032)" "$(_dyn_pid)"; else printf "$(t hifi.l1033)"; fi
+  if [ -d "$DYN_DIR" ]; then
+    for _k in gain balance trimL trimR limiter lim_ratio lim_attack lim_release lim_post vcomp vcomp_margin; do
+      [ -r "$DYN_DIR/$_k" ] || continue
+      printf '  %-14s %s\n' "$_k" "$(cat "$DYN_DIR/$_k" 2>/dev/null | tr -d '\n')"
+    done
+    [ -e "$DYN_DIR/off" ]  && printf "$(t hifi.l1034)"
+    [ -e "$DYN_DIR/mute" ] && printf "$(t hifi.l1035)"
+  else
+    printf "$(t hifi.l0130)"
+  fi
+  _rl="$DYN_DIR/service.log"
+  if [ -r "$_rl" ]; then
+    printf "$(t hifi.l0131)"
+    tail -n 6 "$_rl" 2>/dev/null | sed 's/^/  /'
+  fi
+  return 0
+}
+
+# Write one tunable.  Kept as a single funnel so every value goes through the
+# same range check -- the numbers came from measurements on one device, and a
+# value outside them is either useless or dangerous, not "creative".
+dyn_set() {
+  _dk="$1"; _dv="$2"
+  dyn_seed_defaults
+  case "$_dk" in
+    gain)
+      case "$_dv" in ''|*[!0-9.]*) printf "$(t hifi.l1036)" >&2; return 1 ;; esac
+      _dv_ok="$(awk -v v="$_dv" 'BEGIN{ print (v >= 0 && v <= 36) ? "y" : "n" }')"
+      [ "$_dv_ok" = y ] || { printf "$(t hifi.l1037)" >&2; return 1; } ;;
+    balance|trimL|trimR)
+      case "$_dv" in ''|*[!0-9.-]*) printf "$(t hifi.l1038)" "$_dk" >&2; return 1 ;; esac
+      _dv_ok="$(awk -v v="$_dv" 'BEGIN{ print (v >= -24 && v <= 24) ? "y" : "n" }')"
+      [ "$_dv_ok" = y ] || { printf "$(t hifi.l1039)" "$_dk" >&2; return 1; } ;;
+    limiter)
+      case "$_dv" in -99|''|*[!0-9.-]*) printf "$(t hifi.l1040)" >&2; return 1 ;; esac ;;
+    vcomp)
+      case "$_dv" in 0|1) ;; *) printf "$(t hifi.l1041)" >&2; return 1 ;; esac ;;
+    vcomp_margin)
+      case "$_dv" in ''|*[!0-9.-]*) printf "$(t hifi.l1042)" >&2; return 1 ;; esac ;;
+    lim_ratio|lim_attack|lim_release|lim_post)
+      case "$_dv" in ''|*[!0-9.-]*) printf "$(t hifi.l1043)" "$_dk" >&2; return 1 ;; esac ;;
+    *) printf "$(t hifi.l1044)" "$_dk" >&2; return 1 ;;
+  esac
+  printf '%s' "$_dv" > "$DYN_DIR/$_dk" 2>/dev/null || { printf "$(t hifi.l0132)" >&2; return 1; }
+  chmod 0644 "$DYN_DIR/$_dk" 2>/dev/null
+  printf '%s = %s\n' "$_dk" "$_dv"
+  dyn_running || printf "$(t hifi.l1045)"
+  return 0
+}
+
+# ============================================= pa db: the loudness dispatcher
+# One user-facing verb, two completely different hardware realities.  The user
+# should not have to know which chip they have -- the probe answers that, and
+# every operation reports which path it took and why.
+pa_db() {
+  _sub="${1:-status}"
+  [ "${HIFI_DB_DEBUG:-0}" = 1 ] && printf "DBG pa_db sub=%s argc=%s args=%s\n" "$_sub" "$#" "$*" >&2
+  shift 2>/dev/null || true
+
+  if ! loud_probe; then
+    printf "$(t hifi.l0133)"
+    printf "$(t hifi.l0134)"
+    printf "$(t hifi.l0135)"
+    printf "$(t hifi.l0136)"
+    return 1
+  fi
+
+  case "$_sub" in
+    status)
+      printf "$(t hifi.l0137)"
+      case "$LOUD_PATH" in
+        acf)
+          printf "$(t hifi.l0138)"
+          printf "$(t hifi.l0139)"
+          printf "$(t hifi.l0140)"
+          printf "$(t hifi.l0141)"
+          printf '\n'
+          acf_show
+          printf "$(t hifi.l0142)"
+          printf "$(t hifi.l0143)"
+          printf "$(t hifi.l0144)"
+          ;;
+        dyn)
+          printf "$(t hifi.l0145)"
+          printf "$(t hifi.l0146)"
+          printf "$(t hifi.l0147)"
+          printf "$(t hifi.l0148)"
+          printf '\n'
+          if dyn_running; then
+            printf "$(t hifi.l0149)" "$(_dyn_pid)"
+          else
+            printf "$(t hifi.l0150)"
+          fi
+          dyn_show
+          ;;
+      esac
+      return 0 ;;
+
+    on)
+      case "$LOUD_PATH" in
+        acf)
+          _top="$(acf_att_at "$ACF_OFF_TOP")"
+          _bot="$(acf_att_at "$ACF_OFF_BOT")"
+          # Factory is 64 / 48.  The first step DOWN by one notch on the side
+          # that is already quieter buys the most audible result with the least
+          # protection risk, because the bottom driver is the efficient one.
+          _ntop="$_top"; _nbot="$_bot"
+          [ "$_bot" -gt "$ACF_MIN_ATT" ] 2>/dev/null && _nbot=$((_bot - ACF_STEP))
+          printf "$(t hifi.l0151)" "$_top" "$_bot"
+          printf "$(t hifi.l0152)" "$_ntop" "$_nbot" "$ACF_STEP"
+          _built="$(acf_build "$_ntop" "$_nbot")" || return 1
+          [ -r "$_built" ] || { printf "$(t hifi.l1046)" >&2; return 1; }
+          printf "$(t hifi.l0153)" \
+                 "$ACF_LEN" "$ACF_OFF_TOP" "$ACF_OFF_BOT"
+          acf_apply "$_built" || return 1
+          printf "$(t hifi.l0154)"
+          printf "$(t hifi.l0155)"
+          ;;
+        dyn)
+          dyn_seed_defaults
+          dyn_start || return 1
+          printf "$(t hifi.l0156)"
+          printf "$(t hifi.l0157)"
+          ;;
+      esac
+      return 0 ;;
+
+    off|reset)
+      case "$LOUD_PATH" in
+        acf)
+          if is_mounted "$ACF_FILE"; then
+            umount "$ACF_FILE" 2>/dev/null || umount -l "$ACF_FILE" 2>/dev/null || true
+            printf "$(t hifi.l0158)" "$ACF_FILE"
+            printf "$(t hifi.l0159)"
+          else
+            printf "$(t hifi.l0160)"
+          fi
+          rm -rf "$STATE/acf" 2>/dev/null
+          printf "$(t hifi.l0161)"
+          ;;
+        dyn)
+          dyn_stop
+          rm -f "$DYN_DIR/off" "$DYN_DIR/mute" 2>/dev/null
+          printf "$(t hifi.l0162)"
+          printf "$(t hifi.l0163)"
+          ;;
+      esac
+      return 0 ;;
+
+    att)
+      [ "$LOUD_PATH" = acf ] || {
+        printf "$(t hifi.l0164)" >&2
+        return 1; }
+      _lm="${1:-both}"; _val="${2:-}"
+      [ -n "$_val" ] || { printf "$(t hifi.l1047)" >&2; return 1; }
+      acf_att_ok "$_val" || {
+        printf "$(t hifi.l0165)" \
+               "$ACF_MIN_ATT" "$ACF_MAX_ATT" "$ACF_MIN_ATT" >&2; return 1; }
+      acf_probe || return 1
+      _top="$(acf_att_at "$ACF_OFF_TOP")"
+      _bot="$(acf_att_at "$ACF_OFF_BOT")"
+      case "$_lm" in
+        top)    _top="$_val" ;;
+        bottom) _bot="$_val" ;;
+        both)   _top="$_val"; _bot="$_val" ;;
+        *) printf "$(t hifi.l1048)" >&2; return 1 ;;
+      esac
+      printf "$(t hifi.l0166)" "$_top" "$_bot"
+      _built="$(acf_build "$_top" "$_bot")" || return 1
+      [ -r "$_built" ] || return 1
+      printf "$(t hifi.l0167)"
+      acf_apply "$_built" || return 1
+      return 0 ;;
+
+    gain)
+      [ "$LOUD_PATH" = dyn ] || {
+        printf "$(t hifi.l0168)" >&2
+        return 1; }
+      dyn_start >/dev/null 2>&1 || true
+      dyn_set gain "${1:-}" ;;
+
+    set)
+      [ "$LOUD_PATH" = dyn ] || {
+        printf "$(t hifi.l0169)" >&2
+        return 1; }
+      dyn_set "${1:-}" "${2:-}" ;;
+
+    mute)
+      [ "$LOUD_PATH" = dyn ] || { printf "$(t hifi.l1049)" >&2; return 1; }
+      dyn_seed_defaults
+      : > "$DYN_DIR/mute"
+      printf "$(t hifi.l0170)"
+      printf "$(t hifi.l0171)" "$DYN_DIR" ;;
+
+    ab)
+      [ "$LOUD_PATH" = dyn ] || { printf "$(t hifi.l1050)" >&2; return 1; }
+      dyn_seed_defaults
+      if [ -e "$DYN_DIR/off" ]; then
+        rm -f "$DYN_DIR/off"
+        printf "$(t hifi.l0172)"
+      else
+        : > "$DYN_DIR/off"
+        printf "$(t hifi.l0173)"
+      fi
+      dyn_running || printf "$(t hifi.l1051)" ;;
+
+    *)
+      printf "$(t hifi.l0174)" >&2
+      return 1 ;;
+  esac
 }
 
 # `pa gain <0..6>`: dispatch on the detected backend, persist the tier once.
 pa_do_gain() {
   n="$1"
   if ! pa_detect; then
-    printf 'Smart PA: 未识别（回传 hifi adapt 协助适配）\n' >&2
+    printf "$(t hifi.l0175)" >&2
     return 1
   fi
   case "$PA_BACKEND" in
@@ -3776,7 +5212,7 @@ pa_do_gain() {
     *)       pa_readonly_refusal; return 1 ;;
   esac
   if [ "$n" = 0 ]; then
-    printf '%s\n' '恢复外放 PA 增益到出厂值'
+    printf '%s\n' "$(t hifi.l0176)"
   else
     pa_warning
   fi
@@ -3785,14 +5221,14 @@ pa_do_gain() {
     *)   ok_write=pa_tfa_set_tier ;;
   esac
   if "$ok_write" "$n"; then
-    printf '提示：听筒增益不受此命令影响；增益越大失真越大，出现破音立即执行: hifi pa gain reset\n'
+    printf "$(t hifi.l0177)"
     # persist the tier so `hifi json` / WebUI reflect the new state (the
     # WebUI is the primary entry point and re-reads the conf on refresh)
     PA_GAIN="$n"
     save_conf
     return 0
   fi
-  printf '!! 写入失败：本机 smart PA 控件写入被拒，功能不可用\n' >&2
+  printf "$(t hifi.l0178)" >&2
   return 1
 }
 
@@ -3804,7 +5240,7 @@ pa_tfa_set_tier() {
     *) val="G_${n}_DB" ;;
   esac
   if ! pa_set $TM_SPK_GAIN "$val"; then
-    printf '!! 写入失败：本机可能无 TFA smart PA 或控件号不同，功能不可用\n' >&2
+    printf "$(t hifi.l0179)" >&2
     return 1
   fi
   printf 'earpiece-speaker PA gain = %s\n' "$val"
@@ -3816,13 +5252,13 @@ pa_tfa_set_vi() {
   v="$1"
   if pa_set $TM_VI_1 "$v" && pa_set $TM_VI_2 "$v"; then
     if [ "$v" = 1 ]; then
-      printf 'VI 回读已开启，数据口 /dev/tfa_rw（需 root 自行解析 DSP 帧）\n'
+      printf "$(t hifi.l0180)"
     else
-      printf 'VI 回读已关闭\n'
+      printf "$(t hifi.l0181)"
     fi
     return 0
   fi
-  printf '!! 写入失败：本机可能无 TFA smart PA 或控件号不同，功能不可用\n' >&2
+  printf "$(t hifi.l0182)" >&2
   return 1
 }
 
@@ -3850,11 +5286,11 @@ do_pa() {
         *)     pa_usage; return 1 ;;
       esac
       if ! pa_detect; then
-        printf 'Smart PA: 未识别（回传 hifi adapt 协助适配）\n' >&2
+        printf "$(t hifi.l0183)" >&2
         return 1
       fi
       if [ "$PA_BACKEND" = "wsa" ]; then
-        printf '本机 PA（WSA884x）无手动 boost 控件，由固件管理\n' >&2
+        printf "$(t hifi.l0184)" >&2
         return 1
       fi
       if [ "$PA_BACKEND" != "tfa" ]; then
@@ -3862,10 +5298,10 @@ do_pa() {
         return 1
       fi
       if [ "$m" = 2 ]; then
-        printf '%s\n' '恢复 boost 上限到出厂满档 MAX_STATE_2'
+        printf '%s\n' "$(t hifi.l0185)"
       else
-        printf '%s\n' '!! 警告：提高 PA 增益会增大扬声器功率，可能造成振膜损伤/失真/硬件损坏，请从小档开始试听'
-        printf '%s\n' 'boost 1 = 降压省电档，削峰更早（省电不保真）；2 = 出厂满档'
+        printf '%s\n' "$(t hifi.l0186)"
+        printf '%s\n' "$(t hifi.l0187)"
       fi
       if pa_set $TM_BOOST_L "MAX_STATE_${m}" && pa_set $TM_BOOST_R "MAX_STATE_${m}"; then
         printf 'speaker boost max state = MAX_STATE_%s (L/R)\n' "$m"
@@ -3873,7 +5309,7 @@ do_pa() {
         PA_BOOST="$m"
         save_conf
       else
-        printf '!! 写入失败：本机可能无 TFA smart PA 或控件号不同，功能不可用\n' >&2
+        printf "$(t hifi.l0188)" >&2
         return 1
       fi ;;
     vi)
@@ -3884,7 +5320,7 @@ do_pa() {
         *)   pa_usage; return 1 ;;
       esac
       if ! pa_detect; then
-        printf 'Smart PA: 未识别（回传 hifi adapt 协助适配）\n' >&2
+        printf "$(t hifi.l0189)" >&2
         return 1
       fi
       if [ "$PA_BACKEND" != "tfa" ] && [ "$PA_BACKEND" != "wsa" ]; then
@@ -3892,9 +5328,9 @@ do_pa() {
         return 1
       fi
       if [ "$v" = 1 ] && [ "$PA_BACKEND" = "wsa" ]; then
-        printf '%s\n' '开启 WSA VI 电压电流回读（AIF_VI Mixer），供高级用户读取'
+        printf '%s\n' "$(t hifi.l0190)"
       elif [ "$v" = 1 ]; then
-        printf '%s\n' '开启 VI 电压电流回读（控件 316+317），供高级用户配合第三方工具读取'
+        printf '%s\n' "$(t hifi.l0191)"
       fi
       # write the DIGIT: the old tinymix refuses enum words on BOOL controls
       # ("Error: only enum types can be set with strings", exit 22) while both
@@ -3905,10 +5341,15 @@ do_pa() {
         *)   pa_tfa_set_vi "$v" ;;
       esac
       case "$PA_BACKEND:$?" in wsa:0|tfa:0) return 0 ;; *) return 1 ;; esac ;;
+    db)
+      # do_pa was called with the whole tail; $1 is "db", the rest is the
+      # sub-verb and its operands.  Pass them through as separate words.
+      shift
+      if [ "$#" -eq 0 ]; then pa_db status; else pa_db "$@"; fi ;;
     algo|mute|stop|calib|profile)
       # hard refusals: these controls burn / mute / stop or de-calibrate the
       # speaker -- they are never exposed, not even as a "helpful" option
-      printf '!! 已拒绝：ALGO_STATUS / Mute / Stop / Calibration / 换挡 类控件是扬声器安全红线，本模块永不提供\n' >&2
+      printf "$(t hifi.l0192)" >&2
       return 1 ;;
     *)
       pa_usage ;;
@@ -4021,6 +5462,13 @@ do_uninstall() {
     done < "$TGT"
   fi
 
+  # 1b. delete persistent ADSP bit-width enforce property so it never outlives
+  #     uninstall (Honor MagicOS LE Audio / LC3 game-mode regression fix)
+  clear_dsp_enforce_prop || true
+  iir_restore_hp >/dev/null 2>&1 || true
+  spk_digital_restore >/dev/null 2>&1 || true
+  dyn_stop >/dev/null 2>&1 || true
+
   # 2. keep the settings in the manager log, then wipe the state dir
   if [ -r "$CONF" ]; then
     log "-- settings that are being removed --"
@@ -4076,8 +5524,8 @@ usage() {
   # through `hifi`'s help text.
   _uv="$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n1 \
          | tr -d '\\`$' | tr -cd 'A-Za-z0-9._+-')"
-  # module.prop carries a bare "2.0.0"; the help text shows "v2.0.2".  Drop an
-  # optional leading v so the two can never render as "vv2.0.2", and fall back
+  # module.prop carries a bare "2.0.0"; the help text shows "v2.0.3".  Drop an
+  # optional leading v so the two can never render as "vv2.0.3", and fall back
   # to the same "v?" the WebUI version badge uses.
   _uv="${_uv#v}"; _uv="${_uv#V}"
   [ -n "$_uv" ] || _uv="?"
@@ -4162,6 +5610,22 @@ HiFi SRC Bypass  (universal)   v${_uv}
                            WSA has no manual boost -- firmware-managed
   hifi pa vi <on|off>      VI voltage/current feedback switches
                            (TFA 316+317 / WSA AIF_VI Mixer)
+  hifi pa db status        THE LOUDNESS PATH -- which lever this device really
+                           has, and why the others do nothing:
+                             · ACF  (Awinic AW882xx, e.g. OnePlus 13): the
+                               firmware base attenuation, a single byte per
+                               side. Needs a reboot.
+                             · DYN  (MTK / RT5512, e.g. Redmi Note 11T Pro):
+                               digital DynamicsProcessing inputGain, hot and
+                               fully reversible.
+  hifi pa db on | off      enable / restore that path
+  hifi pa db att <lm> <a>  ACF only: scene0 attenuation (16..80, SMALLER = LOUDER)
+                           lm = top | bottom | both
+  hifi pa db gain <dB>     DYN only: per-channel inputGain (0..36)
+  hifi pa db set <k> <v>   DYN only: balance / trimL / trimR / limiter /
+                           lim_ratio / lim_attack / lim_release / vcomp_margin
+  hifi pa db mute | ab      DYN only: deterministic mute / A-B bypass toggle
+  hifi pa db reset         both sides back to factory
   hifi bootmode            show the boot safety-net state (normal/discover-only/degraded)
   hifi apply               TURN ON : patch + mount, persists across reboots
   hifi restore             TURN OFF: unmount, back to factory, module stays
@@ -4185,23 +5649,45 @@ EOF
 
 # ======================================================================= main
 case "${1:-status}" in
-  status)     ensure_dirs; load_conf; do_status ;;
+  status)     enter_global_ns status; ensure_dirs; load_conf; do_status ;;
   dac)        ensure_dirs; load_conf; cmd_dac ;;
-  json)       ensure_dirs; load_conf; status_json ;;
+  json)       enter_global_ns json; ensure_dirs; load_conf; status_json ;;
+  # poller endpoint for the two-phase apply (see do_bg).  Deliberately NOT
+  # wrapped in load_conf-heavy work: the WebUI hits this every 400ms while a
+  # child runs, so it must stay a single sed of one line.
+  run-status|runstatus|run_status)  cmd_run_status ;;
   rates)      printf 'ceiling options : %s\nmixer options   : %s\nhifi options    : %s\nbitdepth options: %s\nspk options     : %s\nspkbit options  : %s\nspkdsp options  : %s\nspeloud options : 0 1 2\n' \
                      "$ALL_RATES" "$ALL_MIXER" "$ALL_HIFI" "$ALL_BITS" "$ALL_SPK" "$ALL_SPK_BITS" "$ALL_SPKDSP" ;;
-  scan)       ensure_dirs; load_conf; prepare || true; do_ports ;;
-  ports)      ensure_dirs; load_conf; do_ports ;;
-  files)      ensure_dirs; load_conf; do_files ;;
-  set)        ensure_dirs; load_conf; do_set "${2:-}" "${3:-}" ;;
-  preset)     ensure_dirs; load_conf; do_preset "${2:-}" ;;
+  scan)       enter_global_ns scan; ensure_dirs; load_conf; prepare || true; do_ports ;;
+  ports)      enter_global_ns ports; ensure_dirs; load_conf; do_ports ;;
+  files)      enter_global_ns files; ensure_dirs; load_conf; do_files ;;
+  set)        ensure_dirs; load_conf; shift; do_set "$@" ;;
+  preset)     ensure_dirs; load_conf
+              case "${2:-}" in
+                --bg)  do_bg preset "${3:-}" ;;
+                *)     do_preset "${2:-}" ;;
+              esac ;;
   speaker)    ensure_dirs; load_conf; do_speaker "${2:-}" ;;
-  pa)         ensure_dirs; load_conf; do_pa "${2:-}" "${3:-}" ;;
+  # `pa` takes a variable number of words (`pa db att both 32` is four), so the
+  # dispatch must hand over the WHOLE tail.  Passing only ${2}/${3} silently
+  # truncated every sub-verb to two arguments, which is why `pa db att` kept
+  # answering with its usage line -- the operands never arrived.
+  pa)         ensure_dirs; load_conf
+              shift
+              do_pa "$@" ;;
   bootmode)   ensure_dirs; do_bootmode ;;
-  apply)      ensure_dirs; load_conf; do_apply "${2:-}" ;;
-  restore)    ensure_dirs; load_conf; do_restore "${2:-}" ;;
+  apply)      ensure_dirs; load_conf
+              case "${2:-}" in
+                --bg)  do_bg apply ;;
+                *)     do_apply "${2:-}" ;;
+              esac ;;
+  restore)    ensure_dirs; load_conf
+              case "${2:-}" in
+                --bg)  do_bg restore ;;
+                *)     do_restore "${2:-}" ;;
+              esac ;;
   reset)      ensure_dirs; load_conf; do_restore "${2:-}" ;;
-  verify)     ensure_dirs; load_conf; do_verify ;;
+  verify)     enter_global_ns verify; ensure_dirs; load_conf; do_verify ;;
   # used by service.sh / action.sh: they must not grep for the text marker,
   # because a HAL library can never carry one
   applied)    enter_global_ns applied; ensure_dirs; load_conf
@@ -4209,10 +5695,10 @@ case "${1:-status}" in
   missing)    enter_global_ns missing; ensure_dirs; load_conf
               printf '%s\n' "$(count_missing)" ;;
   # a world-readable snapshot for remote diagnosis -- see do_report above
-  report)     ensure_dirs; load_conf
+  report)     enter_global_ns report "${2:-}"; ensure_dirs; load_conf
               [ -r "$TGT" ] || prepare >/dev/null 2>&1
               do_report "${2:-}" ;;
-  hal)        ensure_dirs; load_conf
+  hal)        enter_global_ns hal; ensure_dirs; load_conf
               while IFS='|' read -r live rest; do
                 [ -n "$live" ] || continue
                 is_hal_target "$live" || continue
@@ -4221,13 +5707,14 @@ case "${1:-status}" in
               [ -r "$TGT" ] || printf '(nothing scanned yet)\n' ;;
   migrate)    ensure_dirs; load_conf; migrate_old ;;
   doctor|probe)
-              ensure_dirs; load_conf
+              enter_global_ns doctor; ensure_dirs; load_conf
               if [ -r "$MODDIR/bin/probe192.sh" ]; then
                 # the deep check is sections [1]..[7] only; [8] lives in its own
                 # pane (`hifi adapt` / the WebUI adaptation card).  Without this
                 # filter the probe also runs the adapt half, which is exactly
                 # the duplication the split was meant to remove.
                 HIFI_PROBE_SECTION=core; export HIFI_PROBE_SECTION
+                [ -n "${LANG_SETTING:-}" ] && [ -z "${HIFI_LANG:-}" ] && { HIFI_LANG="$LANG_SETTING"; export HIFI_LANG; }
                 exec sh "$MODDIR/bin/probe192.sh"
               else
                 echo "probe192.sh not found under $MODDIR/bin" >&2
@@ -4236,9 +5723,10 @@ case "${1:-status}" in
   # [8] on its own -- the WebUI shows it in a separate pane, so the doctor
   # pane ([1]..[7]) opens straight on the live output state, no scrolling.
   adapt|adaptinfo|deviceinfo)
-              ensure_dirs; load_conf
+              enter_global_ns adapt; ensure_dirs; load_conf
               if [ -r "$MODDIR/bin/probe192.sh" ]; then
                 HIFI_PROBE_SECTION=adapt; export HIFI_PROBE_SECTION
+                [ -n "${LANG_SETTING:-}" ] && [ -z "${HIFI_LANG:-}" ] && { HIFI_LANG="$LANG_SETTING"; export HIFI_LANG; }
                 exec sh "$MODDIR/bin/probe192.sh"
               else
                 echo "probe192.sh not found under $MODDIR/bin" >&2

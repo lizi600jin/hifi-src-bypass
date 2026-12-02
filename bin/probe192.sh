@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # ==============================================================================
 # HiFi SRC Bypass - deep verification (sampling rate + bit depth)
-#                                        probe192.sh           v2.0.2
+#                                        probe192.sh           v2.0.3
 #
 #   usage A (module installed):
 #     su -c "sh /data/adb/modules/hifi_src_bypass/bin/probe192.sh"
@@ -52,6 +52,11 @@ STATE="${HIFI_STATE_DIR:-/data/adb/$MOD_ID}"
 CONFIG="$STATE/config.conf"
 TGT="$STATE/targets.lst"
 MARKER=HIFI_SRC_BYPASS_UNIV
+PROBE_TMP="/data/local/tmp"
+if [ ! -d "$PROBE_TMP" ] || [ ! -w "$PROBE_TMP" ]; then
+  PROBE_TMP="${TMPDIR:-$STATE}"
+  [ -d "$PROBE_TMP" ] && [ -w "$PROBE_TMP" ] || PROBE_TMP="/tmp"
+fi
 
 # Section [8] is a standalone pane (HIFI_PROBE_SECTION=adapt), so it cannot
 # rely on section [1]/[1b]/[7] having run -- and `set -u` would make a bare
@@ -62,6 +67,26 @@ if [ -z "${MODDIR:-}" ]; then
   MODDIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." 2>/dev/null && pwd)"
 fi
 [ -n "${MODDIR:-}" ] || MODDIR="/data/adb/modules/$MOD_ID"
+
+# Read persisted language preference from config.conf BEFORE sourcing i18n.sh
+# so `hifi doctor` / standalone probe192.sh honours the WebUI language toggle
+# (defaulting to Chinese when unset).
+if [ -z "${HIFI_LANG:-}" ] && [ -r "$CONFIG" ]; then
+  LANG_SETTING="$(sed -n 's/^LANG_SETTING=//p' "$CONFIG" 2>/dev/null | head -n1 | tr -d '\r')"
+fi
+
+# i18n.  Sourced, never executed: it shares this script's language state, and
+# MODDIR is resolved above so the catalogs are found in the module.  It has to
+# come before ANY printf that calls t(), which is why it sits here and not next
+# to the report body.
+if [ -r "$MODDIR/lib/i18n.sh" ]; then
+  . "$MODDIR/lib/i18n.sh"
+else
+  t() { printf '%s\n' "$2"; }
+fi
+IS_EN=0
+[ "$(t_lang 2>/dev/null)" = "en" ] && IS_EN=1
+msg2() { if [ "$IS_EN" = 1 ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 POLICY_FILES=""
 POLICY=""
 
@@ -103,16 +128,18 @@ port_scan() {
       if(tg=="") next
       if(tp!=""){
         if(tp !~ /_OUT_/) next
+        if(tp ~ /BLUETOOTH|BLE|HEARING_AID|REMOTE_SUBMIX|BUS|HDMI|AUX_DIGITAL/) next
         if(tp ~ /USB_ACCESSORY/) next
         if(tp ~ /USB/) { print "USB|" tg; next }
         if(tp ~ /WIRED_HEADSET|WIRED_HEADPHONE/) { print "WIRED|" tg; next }
         if(tp ~ /SPEAKER|EARPIECE/) { print "SPK|" tg; next }
         next
       }
-      if(cn ~ /^(bt|hdmi|ip|virtual|proxy|telephony|remote|aux|spdif)/) next
-      if(cn=="usb" || tg ~ /usb/) { print "USB|" tg; next }
-      if(tg ~ /speaker|earpiece/) { print "SPK|" tg; next }
-      if(tg ~ /wired|headset|headphone/) { print "WIRED|" tg; next }
+      if(cn ~ /^(bt|ble|a2dp|hdmi|ip|virtual|proxy|telephony|remote|aux|spdif)/) next
+      if(tl ~ /(^|[ _-])(bt|ble|a2dp|sco|le_audio|lc3|hearing_aid|broadcast)($|[ _-])/) next
+      if(cn=="usb" || tl ~ /usb/) { print "USB|" tg; next }
+      if(tl ~ /speaker|earpiece/) { print "SPK|" tg; next }
+      if(tl ~ /wired|headset|headphone/) { print "WIRED|" tg; next }
     }
   }' "$1" 2>/dev/null
 }
@@ -156,7 +183,7 @@ stripc() {
   }'
 }
 
-rates_of()  { sed -n 's/.*samplingRates="\([^"]*\)".*/\1/p' | tr ' ' '\n' | grep -E '^[0-9]+$'; }
+rates_of()  { sed -n 's/.*samplingRates="\([^"]*\)".*/\1/p' | tr ' ,' '\n' | grep -E '^[0-9]+$'; }
 live_pcms() { grep -o 'pcmType="[^"]*"' | sed 's/pcmType="//; s/"//' | sort -u | tr '\n' ' ' | sed 's/ *$//'; }
 live_fmts() { grep -o 'format="[^"]*"' | sed 's/format="//; s/"//' | grep -v '^$' | sort -u | tr '\n' ' ' | sed 's/ *$//'; }
 
@@ -193,11 +220,11 @@ printf 'HiFi SRC Bypass - deep verification (sampling rate + bit depth)\n'
 else
 printf 'HiFi SRC Bypass - device adaptation info (send this to the maintainer)\n'
 fi
-printf '时间 : %s\n' "$(date '+%Y-%m-%d %H:%M:%S')"
-printf '机型 : %s / %s   SDK %s\n' "$(getprop ro.product.device)" \
+printf "$(t probe.l5254)" "$(date '+%Y-%m-%d %H:%M:%S')"
+printf "$(t probe.l5255)" "$(getprop ro.product.device)" \
        "$(getprop ro.product.model)" "$(getprop ro.build.version.sdk)"
 printf 'ROM  : %s\n' "$(getprop ro.build.display.id)"
-printf '内核 : %s\n' "$(uname -r 2>/dev/null)"
+printf "$(t probe.l5256)" "$(uname -r 2>/dev/null)"
 
 # ------------------------------------------------ expectations, from the module
 # Every "did it reach the target" verdict compares against config.conf.  Never
@@ -251,34 +278,34 @@ SPK_DSP_VERDICT=""
 SPK_DSP_HINT=""
 if [ "$SPK_DSP_WANT" = 16 ]; then
   if [ -n "$SPK_DSP_LIVE" ]; then
-    SPK_DSP_VERDICT="⚪ 已关闭（期望 16 = 不注入）"
+    SPK_DSP_VERDICT="$(t probe.l5257)"
     SPK_DSP_HINT="但系统上仍残留 ${SPK_DSP_LIVE} —— 只有 hifi restore 会清除它，音频 HAL 重启前它依然生效"
   else
-    SPK_DSP_VERDICT="⚪ 已关闭（期望 16 = 不注入，属性为空）"
-    SPK_DSP_HINT="原厂 ADSP 位宽，模块未插手"
+    SPK_DSP_VERDICT="$(t probe.l5258)"
+    SPK_DSP_HINT="$(t probe.l5259)"
   fi
 elif [ -z "$SPK_DSP_LIVE" ]; then
   SPK_DSP_VERDICT="⚠️ 未注入 —— 期望 ${SPK_DSP_WANT}，live 属性为空"
-  SPK_DSP_HINT="hifi apply 会写入；service.sh 也会在下次健康开机时幂等补一次"
+  SPK_DSP_HINT="$(t probe.l5260)"
 elif [ "$SPK_DSP_LIVE" = "$SPK_DSP_WANT" ]; then
   SPK_DSP_VERDICT="✅ 已注入 —— live=${SPK_DSP_LIVE} = 期望 ${SPK_DSP_WANT}"
-  SPK_DSP_HINT="属性已写好；是否真正被采纳由 ROM 的 audio HAL 决定（见下）"
+  SPK_DSP_HINT="$(t probe.l5261)"
 else
   SPK_DSP_VERDICT="⚠️ 不符 —— live=${SPK_DSP_LIVE} ≠ 期望 ${SPK_DSP_WANT}"
-  SPK_DSP_HINT="hifi apply 会按配置重设；刚改过配置时重启音频 HAL / 重启手机才生效"
+  SPK_DSP_HINT="$(t probe.l5262)"
 fi
 
 # ---- P0 boot safety net ----------------------------------------------------
 # Same three states `hifi bootmode` prints, computed here without exec'ing the
 # controller: the probe must stay a standalone, read-only tool.
 P0_MODE=normal
-P0_MODE_SHORT="✅ normal —— boot 安全网就绪（8s 超时自保 + 不健康自动卸载）"
+P0_MODE_SHORT="$(t probe.l5263)"
 if [ -e "$STATE/boot_degraded" ]; then
   P0_MODE=degraded
-  P0_MODE_SHORT="⚠️ degraded —— 上次开机 8s 超时自保（P0-1），本次挂载已被跳过"
+  P0_MODE_SHORT="$(t probe.l5264)"
 elif [ ! -e "$STATE/firstboot_done" ]; then
   P0_MODE=discover-only
-  P0_MODE_SHORT="⚪ discover-only —— 首启只准备、未挂载（P0-3），重启后生效"
+  P0_MODE_SHORT="$(t probe.l5265)"
 fi
 
 P0_BF_N=""
@@ -287,17 +314,17 @@ case "$P0_BF_N" in ''|*[!0-9]*) P0_BF_N=0 ;; esac
 P0_EN="$(sed -n 's/^ENABLED=//p' "$CONFIG" 2>/dev/null | head -n1)"
 
 if [ -e "$STATE/firstboot_done" ]; then
-  P0_FB_TXT="有 —— 首启的 prepare-only 阶段已经走完"
+  P0_FB_TXT="$(t probe.l5266)"
 else
-  P0_FB_TXT="无 —— 还是首启状态，补丁已生成但尚未挂载（重启一次即生效）"
+  P0_FB_TXT="$(t probe.l5267)"
 fi
 if [ -e "$STATE/boot_degraded" ]; then
-  P0_DG_TXT="有（P0-1：上次开机 post-fs-data 的 8s 超时自保生效，本次挂载被自动跳过）"
+  P0_DG_TXT="$(t probe.l5268)"
 else
-  P0_DG_TXT="无（本次开机没有触发 8s 超时自保）"
+  P0_DG_TXT="$(t probe.l5269)"
 fi
 if [ "$P0_BF_N" = 0 ]; then
-  P0_BF_TXT="无记录 / 0 —— 没有连续不健康开机（熔断未触发）"
+  P0_BF_TXT="$(t probe.l5270)"
 elif [ "$P0_BF_N" -ge 2 ] 2>/dev/null; then
   P0_BF_TXT="${P0_BF_N} —— ⚠️ 已达熔断线：计数达标时 service.sh 会关闭自启（ENABLED=0，P0-2）"
 else
@@ -316,7 +343,7 @@ fi
 case "$P0_BV_N" in ''|*[!0-9]*) P0_BV_N=0 ;; esac
 if [ -z "$P0_BV_LAST" ]; then
   if [ -r "$P0_BOOTLOG" ]; then
-    P0_SA_TXT="⚠️ 读到了 last.log，但里面没有 boot verify 记录 —— service.sh 可能从未跑到那一步"
+    P0_SA_TXT="$(t probe.l5271)"
   else
     P0_SA_TXT="⚪ 读不到 $P0_BOOTLOG（尚未生成或不可读）—— 无法确认 late_start 是否跑过"
   fi
@@ -328,13 +355,13 @@ case "$P0_BREAK_N" in ''|*[!0-9]*) P0_BREAK_N=0 ;; esac
 if [ "$P0_BF_N" -ge 2 ] 2>/dev/null || [ "$P0_EN" = 0 ]; then
   P0_RECOVER="需要：hifi set enabled 1 && hifi apply（重新开启并立即重挂；计数在成功 apply 后清零）"
 else
-  P0_RECOVER="无需操作（自启开启，熔断未触发）"
+  P0_RECOVER="$(t probe.l5272)"
 fi
 fi   # want_core ->  section-7 helpers (spkdsp verdict + P0 state)
 
 # ==================================================== 1. module and policy files
 if want_core; then
-sec 1 "模块与生效中的策略文件"
+sec 1 "$(t probe.l5273)"
 POLICY_FILES=""
 POLICY=""
 if [ -s "$TGT" ]; then
@@ -364,26 +391,26 @@ if [ -n "$POLICY_FILES" ]; then
     m="否"
     grep -q "$MARKER" "$f" 2>/dev/null && { m="是"; APPLIED=yes; MOUNTED_N=$((MOUNTED_N + 1)); }
     if awk -v t="$f" '$2==t{f=1}END{exit !f}' "$MOUNTS" 2>/dev/null; then bm="绑定挂载"; else bm="-"; fi
-    printf '  %-46s 补丁:%s  %s\n' "$f" "$m" "$bm"
+    printf "$(t probe.l5274)" "$f" "$m" "$bm"
   done
-  printf '补丁范围     : %s / %s 个策略文件\n' "$MOUNTED_N" "$(printf '%s' "$POLICY_FILES" | wc -w)"
+  printf "$(t probe.l5275)" "$MOUNTED_N" "$(printf '%s' "$POLICY_FILES" | wc -w)"
   grep -h -o "dialect=[a-z]* | stock=[^ ]*" $POLICY_FILES 2>/dev/null | head -n1 | sed 's/^/生成标记     : /'
 else
-  printf '策略文件     : 未找到任何 XML 音频策略（本机可能是 Android 7 或更早）\n'
+  printf "$(t probe.l5276)"
 fi
 printf 'audioserver  : %s\n' "$(getprop init.svc.audioserver)"
-printf '模块目录     : '
+printf "$(t probe.l5277)"
 for m in "${PROOT}/data/adb/modules/$MOD_ID" "${PROOT}/data/adb/modules_update/$MOD_ID"; do
   [ -d "$m" ] && printf '%s ' "$m"
 done
 printf '\n'
 if [ -d "${PROOT}/data/adb/modules/op13_hifi_src_bypass" ]; then
-  printf '! 注意       : 旧模块 op13_hifi_src_bypass 仍然装着 —— 两个模块不能同时\n'
-  printf '               绑定挂载同一个策略文件，请卸载其中一个后重启。\n'
+  printf "$(t probe.l5278)"
+  printf "$(t probe.l5279)"
 fi
 
 # ============================================ 1b. which ports this ROM exposes
-sec 1b "本机策略里被识别到的输出端口"
+sec 1b "$(t probe.l5280)"
 PORT_MAP="$STATE/portmap.txt"
 : > "$PORT_MAP"
 if [ -n "$POLICY_FILES" ]; then
@@ -397,15 +424,15 @@ if [ -n "$POLICY_FILES" ]; then
     printf '  %-6s : %s\n' "$c" "$n"
   done
 else
-  printf '  跳过\n'
+  printf "$(t probe.l5281)"
 fi
 USB_PORTS="$(names_of USB)"
 WIRED_PORTS="$(names_of WIRED)"
 DIR_PORTS="$(names_of DIR)"
 MIX_PORTS="$(names_of MIX)"
 SPK_PORTS="$(names_of SPK)"
-printf '\n  说明：USB 走通路上是 USB，WIRED 是 3.5mm/模拟，DIR 是 App 独占直通，\n'
-printf '        MIX 是混音路径（混音率对齐作用于此），SPK 是扬声器/听筒。\n'
+printf "$(t probe.l5282)"
+printf "$(t probe.l5283)"
 
 # -------------------------------------------------------------- SPK port scan
 # Did the speaker / earpiece device port get pinned to CONFIG_SPK and topped
@@ -548,11 +575,11 @@ if [ -n "$POLICY" ] && [ "$APPLIED" = yes ] 2>/dev/null; then
 fi
 
 # =============================================== 2. per-port ceilings (layer A)
-sec 2 "生效文件里的上限（证据 A：配置层）"
+sec 2 "$(t probe.l5284)"
 if [ -n "$POLICY" ]; then
-  printf '配置(config.conf) : 混音 %s Hz / 采样率上限 %s Hz / 位深上限 %s bit\n' \
+  printf "$(t probe.l5285)" \
     "${CONFIG_MIX:-?}" "${CONFIG_MAX:-?}" "${CONFIG_BITS:-?}"
-  printf '\n%-30s %-12s %-14s\n' "端口" "最高采样率" "达配置上限?"
+  printf '\n%-30s %-12s %-14s\n' "$(t probe.l5286)" "$(t probe.l5287)" "$(t probe.l5288)"
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     b="$(mix_at "$POLICY" "$p")"
@@ -579,23 +606,23 @@ $USB_PORTS
 $WIRED_PORTS
 EOF
 
-  printf '\n小尾巴/耳机端口的位深（已去掉注释，只算真正生效的）：\n'
+  printf "$(t probe.l5289)"
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     b="$(dev_at "$POLICY" "$p")"
     live="$(printf '%s\n' "$b" | live_pcms)"
     [ -n "$live" ] || live="$(printf '%s\n' "$b" | live_fmts)"
     nb="$(printf '%s\n' "$b" | bits_of_port)"
-    printf '  %-22s 生效: %-46s 最高 %s bit\n' "$p" "$live" "$nb"
+    printf "$(t probe.l5290)" "$p" "$live" "$nb"
     if [ -z "${CONFIG_BITS:-}" ]; then
-      printf '  ->  %-19s config.conf 不可读，跳过期望比对\n' "$p"
+      printf "$(t probe.l5291)" "$p"
     else
       case "$nb" in
-        ''|0) printf '  ->  %-19s 端口里没读到位深 profile（常见于 mixPort 空壳，见 1b 说明）\n' "$p" ;;
+        ''|0) printf "$(t probe.l5292)" "$p" ;;
         *)    if [ "$nb" -ge "${CONFIG_BITS:-0}" ] 2>/dev/null; then
-                printf '  ->  %-19s 已达 BIT_DEPTH=%s 的上限  OK\n' "$p" "$CONFIG_BITS"
+                printf "$(t probe.l5293)" "$p" "$CONFIG_BITS"
               else
-                printf '  ->  %-19s 只有 %sbit，低于配置的 %sbit 上限（音源/App 请求更低，或档位没生效）\n' \
+                printf "$(t probe.l5294)" \
                        "$p" "$nb" "$CONFIG_BITS"
               fi ;;
       esac
@@ -615,21 +642,21 @@ EOF
 $USB_PORTS
 EOF
 else
-  printf '跳过\n'
+  printf "$(t probe.l5295)"
 fi
 
 # ====================== 3. audioserver's view (layer B: did it read the patch?)
-sec 3 "系统侧看到的直通端口（证据 B：audioserver 是否读到了补丁）"
+sec 3 "$(t probe.l5296)"
 # NEVER put a dumpsys dump in a shell variable and printf it: the dump easily
 # exceeds Linux's 128 KB MAX_ARG_STRLEN, the error goes to stderr only, and the
 # symptom is "this whole section is blank" which looks like a permission
 # problem.  Redirect to a file and analyse the file.
-DUMPF=/data/local/tmp/.hifi_probe_dump.txt
+DUMPF="$PROBE_TMP/.hifi_probe_dump.txt"
 dumpsys media.audio_policy > "$DUMPF" 2>/dev/null
 if [ ! -s "$DUMPF" ]; then
-  printf 'dumpsys 无输出（或者被 SELinux 拦了）\n'
+  printf "$(t probe.l5297)"
 else
-  printf 'dump 大小 : %s 行（写入 %s 做分析，脚本结束会删掉）\n' \
+  printf "$(t probe.l5298)" \
     "$(wc -l < "$DUMPF" 2>/dev/null)" "$DUMPF"
   printf 'Config source : %s\n' "$(cat "$DUMPF" | sed -n 's/^ *Config source: *//p' | head -n1)"
 
@@ -680,7 +707,7 @@ EOF
     av && u && (n2 = 1) { print "      " $0 }
   ' "$DUMPF" 2>/dev/null | head -n 28
 
-  printf '\n"可用输出设备"里的 USB 声卡（有它才说明小尾巴被系统认到）：\n'
+  printf '\n"$(t probe.l5299)"里的 USB 声卡（有它才说明小尾巴被系统认到）：\n'
   awk -v nf="$PORT_MAP.usb" '
     BEGIN { while ((getline ln < nf) > 0) if (ln != "") want["\"" ln "\";"] = 1 }
     /Available output devices/ { av = 1 }
@@ -699,10 +726,12 @@ D_DUMP_OK=no; [ -s "$DUMPF" ] && D_DUMP_OK=yes
 rm -f "$DUMPF" 2>/dev/null
 
 # ============================== 4. DAC advertised capability (layer C)
-sec 4 "USB 声卡的声明能力（证据 C：DAC 声明支持什么 —— 不是此刻在跑什么）"
+sec 4 "$(msg2 '能力层：解码器硬件能力（外接小尾巴）' 'Capability Layer: DAC Hardware Ceiling')"
 FOUND_USB_CARD=""
+DAC_MAX_HZ=0
+DAC_MODEL=""
 if [ ! -d "$CARD_ROOT" ]; then
-  printf '! %s 不存在（内核未开 SND_PROC_FS），无法读取\n' "$CARD_ROOT"
+  printf '! %s %s\n' "$CARD_ROOT" "$(msg2 '不存在（内核未开 SND_PROC_FS），无法读取' 'not present (SND_PROC_FS disabled)')"
 else
   if [ -r "$CARD_ROOT/cards" ]; then
     printf '%s\n' "--- /proc/asound/cards ---"
@@ -716,25 +745,31 @@ else
     head1="$(head -n1 "$st")"
     case "$head1" in
       *' at usb-'*) kind="USB" ;;
-      *)            kind="内置/其它" ;;
+      *)            kind="$(msg2 '内置/其它' 'Built-in/Other')" ;;
     esac
     printf '\n  card%s  [%s]  %s\n' "$n" "$kind" "$head1"
     if [ "$kind" = "USB" ]; then
       FOUND_USB_CARD="$n"
+      _dm="$(printf '%s' "$head1" | sed 's/^Card [0-9]*: //; s/ at usb.*//')"
+      [ -n "$_dm" ] && DAC_MODEL="$_dm"
       pb="$(sed -n '/Playback:/,/Capture:/p' "$st" 2>/dev/null)"
+      _rmax="$(printf '%s\n' "$pb" | sed -n 's/^ *Rates: *//p' | tr ', ' '\n' | grep -E '^[0-9]+$' | sort -n | tail -n1)"
+      case "$_rmax" in
+        [0-9]*) [ "$_rmax" -gt "$DAC_MAX_HZ" ] 2>/dev/null && DAC_MAX_HZ="$_rmax" ;;
+      esac
       printf '    Playback Status : %s\n' "$(printf '%s\n' "$pb" | sed -n 's/^ *Status: *//p' | head -n1)"
       printf '%s\n' "$pb" | awk '
         /Altset/  { a=$0; sub(/^[ \t]+/,"",a) }
         /Format:/ { f=$0; sub(/^[ \t]+/,"",f) }
         /Rates:/  { r=$0; sub(/^[ \t]+/,"",r); printf "    %-10s %-16s %s\n", a, f, r }
       '
-      printf '    ↑ 这些 Rates 只是 DAC 声明的能力上限，不代表此刻在跑\n'
+      printf '    ↑ %s\n' "$(msg2 '以上为解码器硬件支持的上限，不代表当前播放采样率' 'Advertised hardware capability ceiling (not the active playback rate)')"
     fi
   done
 fi
 if [ -z "$FOUND_USB_CARD" ]; then
   printf '\n! %s 里没有 USB 音频声卡。可能原因（按可能性排序）：\n' "$CARD_ROOT"
-  printf '  1) 小尾巴被某个 App 用自带 USB 驱动抢走了（"独占"的另一种实现）。\n'
+  printf '  1) 小尾巴被某个 App 用自带 USB 驱动抢走了（"$(t probe.l5300)"的另一种实现）。\n'
   printf '     内核 snd-usb-audio 不绑定该设备、也就不会建 ALSA 声卡，\n'
   printf '     但 dumpsys 里仍可能残留它的描述符 —— 下面 4b 段的绑定情况可判定。\n'
   printf '  2) USB-C 接触不良 / 没插到底 / 转接头不合规，设备没枚举成功。\n'
@@ -760,7 +795,15 @@ for drv in /sys/bus/usb/drivers/*; do
   [ "$dn" = "usbfs" ] && USB_USBFS="$ifaces"
 done
 SND_N="$(ls /sys/bus/usb/drivers/snd-usb-audio/ 2>/dev/null | grep -c ':')"
-USBFS_N="$(ls /sys/bus/usb/drivers/usbfs/ 2>/dev/null | grep -c ':')"
+# Only count USB Audio Class (bInterfaceClass == 01) interfaces on usbfs so
+# unrelated USB devices (hubs, HID, OTG storage) never falsely report that a
+# music player took over the DAC with an exclusive USB driver.
+USBFS_N=0
+for _uif in /sys/bus/usb/drivers/usbfs/*:*; do
+  [ -d "$_uif" ] || continue
+  _ic="$(cat "$_uif/bInterfaceClass" 2>/dev/null)"
+  [ "$_ic" = "01" ] && USBFS_N=$((USBFS_N + 1))
+done
 printf '\n  snd-usb-audio 绑定接口数 : %s\n' "${SND_N:-0}"
 printf '  usbfs         绑定接口数 : %s\n' "${USBFS_N:-0}"
 printf '  ALSA 声卡（/sys/class/sound 的 card*）: %s 张\n' \
@@ -768,16 +811,16 @@ printf '  ALSA 声卡（/sys/class/sound 的 card*）: %s 张\n' \
 if [ "${USBFS_N:-0}" -gt 0 ] 2>/dev/null; then
   printf '  >>> 结论：小尾巴的音频接口被 usbfs 接管了 —— 音频【绕开了 Android 音频栈】，\n'
   printf '      本模块（改的是 audio_policy 配置）在这条路径上完全不起作用。\n'
-  printf '      关掉播放器的"独占 USB"，然后【拔插一次】小尾巴，让内核把驱动抢回来。\n'
+  printf '      关掉播放器的"$(t probe.l5301)"，然后【拔插一次】小尾巴，让内核把驱动抢回来。\n'
 elif [ "${SND_N:-0}" -gt 0 ] 2>/dev/null; then
   printf '  >>> 结论：内核 ALSA 已接管，声音走 Android 音频栈，本模块在链路上。\n'
 else
-  printf '  >>> 结论：音频接口当前【没有驱动】—— 通常是刚被"独占"释放过。\n'
+  printf '  >>> 结论：音频接口当前【没有驱动】—— 通常是刚被"$(t probe.l5302)"释放过。\n'
   printf '      拔插一次小尾巴即可让 snd-usb-audio 重新绑定。\n'
 fi
 
 # ============================ 5. what was actually negotiated (layer D)
-sec 5 "此刻真正协商出来的频率与位深（证据 D：决定性）"
+sec 5 "链路层：此刻真的在跑什么"
 printf '请在【正在播放高解析音乐】的时候看这一段。\n\n'
 ANY_OPEN=no
 PCM_DIRS=0
@@ -855,9 +898,9 @@ fi
 
 # --- 5b. what dumpsys says the audio is routed to right now ------------------
 printf '\n--- 5b. 当前音频路由（从 dumpsys 读，不需要 root；D1/D2 状态下以这段为准）---\n'
-D2=/data/local/tmp/.hifi_probe_dump2.txt
-USBF=/data/local/tmp/.hifi_probe_usb.txt
-USBF_ACTIVE=/data/local/tmp/.hifi_probe_usb_active.txt
+D2="$PROBE_TMP/.hifi_probe_dump2.txt"
+USBF="$PROBE_TMP/.hifi_probe_usb.txt"
+USBF_ACTIVE="$PROBE_TMP/.hifi_probe_usb_active.txt"
 dumpsys media.audio_policy > "$D2" 2>/dev/null
 USB_REC_N=0
 USB_ACTIVE_N=0
@@ -905,24 +948,24 @@ bits_of_fmt() {
 # channel name -- resolved against THIS phone's port names, not a fixed list
 chan_of() {
   p="$1"
-  while IFS= read -r d; do [ "$d" = "$p" ] && { printf '直通 %s' "$p"; return; }; done <<EOF
+  while IFS= read -r d; do [ "$d" = "$p" ] && { printf "$(t probe.l5303)" "$p"; return; }; done <<EOF
 $DIR_PORTS
 EOF
-  while IFS= read -r d; do [ "$d" = "$p" ] && { printf '混音 %s' "$p"; return; }; done <<EOF
+  while IFS= read -r d; do [ "$d" = "$p" ] && { printf "$(t probe.l5304)" "$p"; return; }; done <<EOF
 $MIX_PORTS
 EOF
   case "$p" in
-    *hifi*|*HiFi*) printf 'HiFi 通道 %s' "$p"; return ;;
+    *hifi*|*HiFi*) printf "$(t probe.l5305)" "$p"; return ;;
   esac
-  printf 'USB 输出 %s' "$p"
+  printf "$(t probe.l5306)" "$p"
 }
 if [ ! -s "$D2" ]; then
-  printf '  dumpsys 无输出\n'
+  printf "$(t probe.l5307)"
 else
-  printf '  正在活动的输出数（Global active count > 0）: %s\n' \
+  printf "$(t probe.l5308)" \
     "$(grep -c 'Global active count: [1-9]' "$D2" 2>/dev/null)"
 
-  printf '  AudioTrack 客户端（谁在放、申请了什么格式/采样率，uid 已解析成包名）：\n'
+  printf "$(t probe.l5309)"
   awk '/I\/O handle:/{c=0} /AudioTrack clients/{c=1} c && /uid [0-9]+; State:/{print "T|"$0} c && /AUDIO_FORMAT/{print "F|"$0}' "$D2" 2>/dev/null \
     | sed -n '1,40p' \
     | while IFS='|' read -r k line; do
@@ -961,13 +1004,21 @@ else
   USB_ACTIVE_N="$(awk '/Global active count: [1-9]/{n++} END{print n+0}' "$USBF" 2>/dev/null)"
   case "$USB_ACTIVE_N" in ''|*[!0-9]*) USB_ACTIVE_N=0 ;; esac
 
-  while IFS= read -r d; do [ -n "$d" ] && grep -q "\"$d\"" "$USBF_ACTIVE" 2>/dev/null && USB_DIRECT=yes; done <<EOF
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    grep -qE "\"$d\"|name: *$d([ ;]|$)" "$USBF_ACTIVE" 2>/dev/null && USB_DIRECT=yes
+  done <<EOF
 $DIR_PORTS
 EOF
-  while IFS= read -r m; do [ -n "$m" ] && grep -q "\"$m\"" "$USBF_ACTIVE" 2>/dev/null && USB_MIXED=yes; done <<EOF
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    grep -qE "\"$m\"|name: *$m([ ;]|$)" "$USBF_ACTIVE" 2>/dev/null && USB_MIXED=yes
+  done <<EOF
 $MIX_PORTS
 EOF
-  grep -q 'hifi' "$USBF_ACTIVE" 2>/dev/null && USB_HIFI=yes
+  grep -qiE 'direct_pcm|AUDIO_OUTPUT_FLAG_DIRECT' "$USBF_ACTIVE" 2>/dev/null && USB_DIRECT=yes
+  grep -qiE 'deep_buffer|low_latency|primary output|primary_out' "$USBF_ACTIVE" 2>/dev/null && USB_MIXED=yes
+  grep -qi 'hifi' "$USBF_ACTIVE" 2>/dev/null && USB_HIFI=yes
 
   # ----------------------------------------------------------------- 5b+
   # ALSO scan every active output (regardless of USB) and bucket its device
@@ -985,7 +1036,8 @@ EOF
   SPK_ACTIVE_N=0; EARPIECE_ACTIVE_N=0; WIRED_ACTIVE_N=0
   PHONE_ACTIVE_N=0  # loudspeaker + earpiece combined (the user's phone output)
   MEDIA_PLAYING_N=0  # count of started USAGE_MEDIA AudioPlaybackConfigurations
-  DUMP_B="/data/local/tmp/.hifi_probe_dump_audio.txt"
+  DUMP_B="$PROBE_TMP/.hifi_probe_dump_audio.txt"
+  BUCKETS_F="$PROBE_TMP/.hifi_probe_audio_buckets.txt"
   dumpsys audio 2>/dev/null > "$DUMP_B"
   # (a) dumpsys media.audio_policy -- still useful on QTI/AIDL where it's not empty
   awk -v d2="$D2" '
@@ -1016,7 +1068,7 @@ EOF
       print "EARPIECE=" epc_n + 0
       print "WIRED=" wired_n + 0
     }
-  ' > /data/local/tmp/.hifi_probe_audio_buckets.txt 2>/dev/null
+  ' > "$BUCKETS_F" 2>/dev/null
   # (b) dumpsys audio -- scan all places that hint at the routing target:
   #     * AudioPlaybackConfiguration.state:started + usage=USAGE_MEDIA      -> app
   #       is playing media right now (regardless of output device)
@@ -1058,10 +1110,10 @@ EOF
   case "$AUDIO_SPK" in ''|*[!0-9]*) AUDIO_SPK=0 ;; esac
   case "$AUDIO_EPC" in ''|*[!0-9]*) AUDIO_EPC=0 ;; esac
   case "$AUDIO_WIRED" in ''|*[!0-9]*) AUDIO_WIRED=0 ;; esac
-  if [ -r /data/local/tmp/.hifi_probe_audio_buckets.txt ]; then
-    A_SPK="$(sed -n 's/^SPK=//p' /data/local/tmp/.hifi_probe_audio_buckets.txt | head -1)"
-    A_EPC="$(sed -n 's/^EARPIECE=//p' /data/local/tmp/.hifi_probe_audio_buckets.txt | head -1)"
-    A_WIRED="$(sed -n 's/^WIRED=//p' /data/local/tmp/.hifi_probe_audio_buckets.txt | head -1)"
+  if [ -r "$BUCKETS_F" ]; then
+    A_SPK="$(sed -n 's/^SPK=//p' "$BUCKETS_F" | head -1)"
+    A_EPC="$(sed -n 's/^EARPIECE=//p' "$BUCKETS_F" | head -1)"
+    A_WIRED="$(sed -n 's/^WIRED=//p' "$BUCKETS_F" | head -1)"
     case "$A_SPK" in ''|*[!0-9]*) A_SPK=0 ;; esac
     case "$A_EPC" in ''|*[!0-9]*) A_EPC=0 ;; esac
     case "$A_WIRED" in ''|*[!0-9]*) A_WIRED=0 ;; esac
@@ -1070,75 +1122,75 @@ EOF
     WIRED_ACTIVE_N=$(( ${A_WIRED:-0} > ${AUDIO_WIRED:-0} ? ${A_WIRED:-0} : ${AUDIO_WIRED:-0} ))
   fi
   PHONE_ACTIVE_N=$((SPK_ACTIVE_N + EARPIECE_ACTIVE_N))
-  printf '  本机扬声器活动输出 : %s 条（speaker %s / earpiece %s / wired %s / 媒体 started 流 %s）\n' \
+  printf "$(t probe.l5310)" \
     "$PHONE_ACTIVE_N" "$SPK_ACTIVE_N" "$EARPIECE_ACTIVE_N" "$WIRED_ACTIVE_N" "$MEDIA_PLAYING_N"
-  rm -f /data/local/tmp/.hifi_probe_audio_buckets.txt 2>/dev/null
+  rm -f "$BUCKETS_F" 2>/dev/null
   rm -f "$DUMP_B" 2>/dev/null
 
-  printf '  路由到 USB 的输出（共 %s 条，其中活动的 %s 条；原文）：\n' "$USB_REC_N" "$USB_ACTIVE_N"
+  printf "$(t probe.l5311)" "$USB_REC_N" "$USB_ACTIVE_N"
   grep -v '^==END==$' "$USBF" 2>/dev/null | sed 's/^/    /' | head -40
   if [ "${USBFS_N:-0}" -gt 0 ] 2>/dev/null; then
-    printf '    ⚠ usbfs 正接管小尾巴（4b 段）：内核里这张 USB 声卡已消失，\n'
+    printf "$(t probe.l5312)"
     printf '      上面这些"活动输出"是 HAL 缓存的幽灵路由 / App 伴生流 —— 不代表真实路径。\n'
   fi
-  printf '\n  判读：出现 AUDIO_DEVICE_OUT_USB_HEADSET + 期望的 AUDIO_FORMAT/采样率 = 链路通；\n'
-  printf '        这里一条 USB 输出都没有 = 音频没往小尾巴送（或被 App 自带驱动抢走）。\n'
+  printf "$(t probe.l5313)"
+  printf "$(t probe.l5314)"
 
   # ================================================== 5c. channel verdict
-  printf '\n--- 5c. 链路判定（按播放器）---\n'
+  printf "$(t probe.l5315)"
   for u in $(awk '/AudioTrack clients/{c=1} c && /uid [0-9]+; State:/{print}' "$D2" 2>/dev/null \
              | sed -n 's/.*uid \([0-9]*\).*/\1/p' | sort -u); do
     p="$(uid2pkg "$u")"
     nm="$(app_name_of "$p")"
     [ -n "$nm" ] || continue
     TGT_SEEN=yes
-    printf '  · 检测到【%s】有播放活动（%s）—— 它申请的格式/采样率见上面客户端段\n' "$nm" "$p"
+    printf "$(t probe.l5316)" "$nm" "$p"
   done
-  [ "$TGT_SEEN" = yes ] || printf '  · 本次 dump 里没有检测到常见高解析播放器的播放活动\n'
+  [ "$TGT_SEEN" = yes ] || printf "$(t probe.l5317)"
 
-  printf '\n  链路判定：\n'
+  printf "$(t probe.l5318)"
   if [ "${USBFS_N:-0}" -gt 0 ] 2>/dev/null; then
     # the usbfs evidence outranks the dumpsys active outputs
-    printf '    ✓✓ 小尾巴的接口被 usbfs 接管（第 4b 段：%s 条）—— 播放器【自带 USB 驱动独占中】。\n' "${USBFS_N:-0}"
-    printf '      这就是「独占 USB 输出」生效的形态：音乐由 App 自己的驱动免混音直连 DAC，\n'
-    printf '      完全绕过 Android 音频栈 —— 本模块在此路径上【既不参与也不限制】。\n'
-    printf '      此刻 dumpsys 里的活动 USB 输出是幽灵路由（内核声卡已消失），\n'
-    printf '      它显示直通还是混音都【不算数】，真实路径以本条 usbfs 判定为准。\n'
-    printf '      想回到 Android 音频栈：关掉播放器的独占开关，然后拔插一次小尾巴。\n'
+    printf "$(t probe.l5319)" "${USBFS_N:-0}"
+    printf "$(t probe.l5320)"
+    printf "$(t probe.l5321)"
+    printf "$(t probe.l5322)"
+    printf "$(t probe.l5323)"
+    printf "$(t probe.l5324)"
   elif [ "$USB_ACTIVE_N" -gt 0 ] 2>/dev/null; then
     if [ "$USB_DIRECT" = yes ]; then
-      printf '    ✓ 有活动输出走【直通 %s】送往小尾巴 —— 模块策略在链路上。\n' "$(ports_disp "$DIR_PORTS" direct)"
-      printf '      此时位深/采样率看 D3 明细（有流时）或输出记录里的协商格式。\n'
+      printf "$(t probe.l5325)" "$(ports_disp "$DIR_PORTS" direct)"
+      printf "$(t probe.l5326)"
     elif [ "$USB_HIFI" = yes ]; then
-      printf '    ✓ 有活动输出走【hifi 专用输出】送往小尾巴 —— 这是厂商为高解析 AudioTrack\n'
-      printf '      开的专用输出，能力按 DAC 动态上报协商。输出记录里的 AUDIO_FORMAT/采样率\n'
-      printf '      就是真实送达小尾巴的规格（如 24_BIT_PACKED; 96000 = 24bit/96k）。\n'
+      printf "$(t probe.l5327)"
+      printf "$(t probe.l5328)"
+      printf "$(t probe.l5329)"
     elif [ "$USB_MIXED" = yes ]; then
-      printf '    ▲ 有活动输出走【混音路径 %s】送往小尾巴：\n' "$(ports_disp "$MIX_PORTS" deep_buffer/low_latency)"
-      printf '      混音路径的位深与采样率由【App 自己的 AudioTrack 请求】决定 ——\n'
-      printf '      App 申请 16bit/48k 就只会是 16bit/48k，这不是模块能改的。\n'
+      printf "$(t probe.l5330)" "$(ports_disp "$MIX_PORTS" deep_buffer/low_latency)"
+      printf "$(t probe.l5331)"
+      printf "$(t probe.l5332)"
       printf '      模块对混音路径的作用只是"混音率对齐免重采样"，给不了 24bit。\n'
     else
-      printf '    ? 有 USB 输出但记录里认不出端口名，按 5b 原文里的格式行判读。\n'
+      printf "$(t probe.l5333)"
     fi
   else
-    printf '    ✗ 此刻没有任何输出路由到小尾巴：\n'
+    printf "$(t probe.l5334)"
     if [ "$TGT_SEEN" = yes ]; then
-      printf '      目标 App 有播放活动，但没有任何输出路由到 USB ——\n'
-      printf '      可能在走扬声器/蓝牙，或独占申请失败后回退到了内置通道。\n'
+      printf "$(t probe.l5335)"
+      printf "$(t probe.l5336)"
     else
-      printf '      检测时没有 App 在向小尾巴播放（暂停/停止？）→ 播放中重测。\n'
+      printf "$(t probe.l5337)"
     fi
   fi
 
   printf '\n  "感觉不到提升"的常见机制原因（不是模块坏了）：\n'
-  printf '   · App【不开】独占 = 走 Android 音频栈，高解析请求经直通/HiFi 输出送出 ——\n'
-  printf '     模块在链路上，可识别、可干预。【开】独占 = 自带 usbfs 驱动直连 DAC，\n'
-  printf '     模块在链路外（免混音直连，与本模块无关）。\n'
-  printf '   · 没有独占开关的播放器永远走混音路径 —— 位深/采样率由它自己的请求决定，\n'
-  printf '     模块能给的只有混音率对齐（免重采样）。\n'
-  printf '   · USB 小尾巴的瓶颈往往不是采样率而是位深：原厂常用采样率已到 192k，\n'
-  printf '     却只给 16bit。本模块补的 24/32bit 才是主要收益。\n'
+  printf "$(t probe.l5338)"
+  printf "$(t probe.l5339)"
+  printf "$(t probe.l5340)"
+  printf "$(t probe.l5341)"
+  printf "$(t probe.l5342)"
+  printf "$(t probe.l5343)"
+  printf "$(t probe.l5344)"
 
   # ------------------------------------------------- 速览数据采集（第 7 段用）
   act_lines="$(awk '/AudioTrack clients/{c=1} c && /uid [0-9]+; State: Active/{f=1; print; next} f && /AUDIO_FORMAT/{print; exit}' "$D2" 2>/dev/null)"
@@ -1206,10 +1258,10 @@ EOF
       BUILT_DEV="$(printf '%s\n' "$built_lines" | sed -n 's/.*Devices: *{\(AUDIO_DEVICE_OUT_[A-Z0-9_]*\).*/\1/p' | head -n1)"
       BUILT_BITS="$(bits_of_fmt "$BUILT_FMT")"
       case "$BUILT_DEV" in
-        *SPEAKER*) BUILT_DEV_NAME="扬声器" ;;
-        *WIRED_HEADSET*|*WIRED_HEADPHONE*) BUILT_DEV_NAME="3.5mm耳机" ;;
-        *EARPIECE*) BUILT_DEV_NAME="听筒" ;;
-        *) BUILT_DEV_NAME="内置设备" ;;
+        *SPEAKER*) BUILT_DEV_NAME="$(t probe.l5345)" ;;
+        *WIRED_HEADSET*|*WIRED_HEADPHONE*) BUILT_DEV_NAME="$(t probe.l5346)" ;;
+        *EARPIECE*) BUILT_DEV_NAME="$(t probe.l5347)" ;;
+        *) BUILT_DEV_NAME="$(t probe.l5348)" ;;
       esac
     fi
   fi
@@ -1217,36 +1269,36 @@ fi
 rm -f "$D2" "$USBF" "$USBF_ACTIVE" 2>/dev/null
 
 # ================== 6. who holds the dongle
-sec 6 "谁占着小尾巴（判断本模块是否在链路上）"
+sec 6 "$(t probe.l5349)"
 USB_LS="$(ls -l /proc/[0-9]*/fd 2>/dev/null | grep '/dev/bus/usb' || true)"
 if [ -z "$USB_LS" ]; then
-  printf '  没有进程持有 /dev/bus/usb 设备节点。\n'
+  printf "$(t probe.l5350)"
   printf '  注意：/proc/PID/fd 可能被 hidepid 限制，这里"空"不一定代表真的没人占。\n'
-  printf '  交叉验证请看第 4b 段：内核有没有把 snd-usb-audio 绑到 USB 音频设备上。\n'
+  printf "$(t probe.l5351)"
 else
-  printf '  持有 /dev/bus/usb 的进程：\n'
+  printf "$(t probe.l5352)"
   printf '%s\n' "$USB_LS" \
     | sed -n 's#.*/proc/\([0-9]*\)/fd/.*-> */dev/bus/usb/.*#\1#p' \
     | sort -u | while read -r p; do
       [ -n "$p" ] || continue
       n="$(proc_of "$p")"
       case "$n" in
-        *usbd*|*vold*|*init*|*zygote*) tag="（系统 USB 守护，正常）" ;;
-        *audioserver*)                 tag="（音频栈持有 -> 本模块在链路上）" ;;
-        *)                             tag="（第三方进程 -> 很可能是 App 自带 USB 驱动）" ;;
+        *usbd*|*vold*|*init*|*zygote*) tag="$(t probe.l5353)" ;;
+        *audioserver*)                 tag="$(t probe.l5354)" ;;
+        *)                             tag="$(t probe.l5355)" ;;
       esac
       printf '    pid %-7s %s %s\n' "$p" "$n" "$tag"
     done
 fi
 
-printf '\n  判定规则：\n'
-printf '    · 第 5 段 owner 是 audioserver、且有 rate -> 走 Android 音频栈，\n'
-printf '      本模块的上限【对它有效】。\n'
-printf '    · 第 5 段全程 closed，但第 6 段有第三方 App 占着 /dev/bus/usb ->\n'
-printf '      该 App 用自带 USB 驱动直连 DAC。此时【本模块与它无关】。\n'
+printf "$(t probe.l5356)"
+printf "$(t probe.l5357)"
+printf "$(t probe.l5358)"
+printf "$(t probe.l5359)"
+printf "$(t probe.l5360)"
 
 # ==================================================================== 结论
-sec 7 "结论（速览 + 排查明细）"
+sec 7 "$(t probe.l5361)"
 
 # ---- ⑧ 混音率健康：QTI AIDL 方言探测（供速览 ⑧ 使用，纯读）-------------------
 # QTI AIDL 方言的 DSP 混音通路把硬件时钟粒度锁在 48k（5ms = 240 帧 @48k）。
@@ -1286,224 +1338,281 @@ mod_ver="$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n1)
 if [ -z "$mod_ver" ] && [ -n "$POLICY_FILES" ]; then
   mod_ver="$(grep -h -o "$MARKER v[0-9.]*" $POLICY_FILES 2>/dev/null | head -n1 | sed "s/^$MARKER //")"
 fi
+fmt_khz() {
+  case "${1:-}" in
+    ''|*[!0-9]*) printf '%s' "${1:-?}" ;;
+    *) awk -v r="$1" 'BEGIN { if (r % 1000 == 0) printf "%d kHz", r/1000; else printf "%.1f kHz", r/1000 }' ;;
+  esac
+}
+
 if [ "$APPLIED" = yes ]; then
-  MOUNT_LINE="✅ 已挂载 $MOUNTED_N 个策略文件（${mod_ver:-?} · 混音 ${CONFIG_MIX:-?} / 直通上限 ${CONFIG_MAX:-?} / 位深 ${CONFIG_BITS:-?}bit / 扬声器 ${CONFIG_SPK:-auto} / 扬声器位深 ${CONFIG_SPKBITS:-16}bit）"
-elif [ -n "$POLICY_FILES" ]; then
-  MOUNT_LINE="❌ 未挂载 —— 先点「应用并生效」或重启，其余判断不成立"
-else
-  MOUNT_LINE="❌ 本机没找到 XML 音频策略文件（Android 7 或更早），模块不适用"
-fi
-if [ -n "$ACT_UID" ]; then
-  CLIENT_LINE="${ACT_NAME:-uid:$ACT_UID} 申请 ${ACT_FMT:-?} @ ${ACT_RATE:-?} Hz"
-else
-  CLIENT_LINE="当前没有 App 在播放（或曲目处于暂停）—— 播放中重跑本校验"
-fi
-if [ "${USBFS_N:-0}" -gt 0 ] 2>/dev/null; then
-  OUTPUT_LINE="播放器自带 USB 驱动独占中（usbfs ×${USBFS_N}）—— DAC 直连，规格以 DAC 屏为准"
-  VERDICT_LINE="ℹ️ 「独占 USB 输出」生效形态：音乐由 App 自带驱动直连 DAC（免混音），本模块不参与也不限制"
-elif [ -n "$OUT_FMT" ]; then
-  OUTPUT_LINE="${OUT_CHAN:-USB 输出} → ${OUT_BITS:-?} @ ${OUT_RATE:-?} Hz 送往小尾巴"
-  if [ -n "$ACT_RATE" ] && [ -n "$OUT_RATE" ] && [ "$ACT_RATE" -gt "$OUT_RATE" ] 2>/dev/null; then
-    VERDICT_LINE="✅ 模块生效：App 的 ${ACT_RATE} Hz 高解析请求被接受，按 ${OUT_BITS:-?}/${OUT_RATE} Hz 输出；降档是 DAC 硬件上限（换更高上限的解码器可到 ${ACT_RATE}）"
-  elif [ -n "$ACT_RATE" ] && [ -n "$OUT_RATE" ] && [ "$ACT_RATE" = "$OUT_RATE" ] 2>/dev/null; then
-    VERDICT_LINE="✅ 采样率对齐：App 请求率与实际输出一致（${OUT_BITS:-?} @ ${OUT_RATE} Hz），无降档也无上采样"
-  elif [ -n "$ACT_RATE" ] && [ -n "$OUT_RATE" ] && [ "$ACT_RATE" -lt "$OUT_RATE" ] 2>/dev/null; then
-    VERDICT_LINE="✅ 输出通道在跑：${OUT_CHAN:-USB} ${OUT_BITS:-?} @ ${OUT_RATE:-?} Hz。请求 ${ACT_RATE} Hz < 输出 ${OUT_RATE} Hz = 无损上采样（不丢内容）。② 的请求率是【当前这首曲子】的采样率 —— 换歌就会变（HiRes 档位下 48k/96k/192k 都存在）。想让这一档免重采样：hifi set mixer ${ACT_RATE} 后 apply"
+  if [ "$IS_EN" = 1 ]; then
+    MOUNT_LINE="✅ Active ($MOUNTED_N policy file(s) · Direct $(fmt_khz "${CONFIG_MAX:-?}") / ${CONFIG_BITS:-?}bit · Mixer $(fmt_khz "${CONFIG_MIX:-?}"))"
   else
-    VERDICT_LINE="✅ 输出通道在跑：${OUT_CHAN:-USB} ${OUT_BITS:-?} @ ${OUT_RATE:-?} Hz（明细见排查段）"
+    MOUNT_LINE="✅ 已生效（已挂载 $MOUNTED_N 个策略文件 · 直通上限 $(fmt_khz "${CONFIG_MAX:-?}") / ${CONFIG_BITS:-?}bit · 混音 $(fmt_khz "${CONFIG_MIX:-?}")）"
+  fi
+elif [ -n "$POLICY_FILES" ]; then
+  MOUNT_LINE="$(msg2 '❌ 未生效（策略文件未挂载，请点击「应用并生效」）' '❌ Inactive (policy not mounted — tap Apply to activate)')"
+else
+  MOUNT_LINE="$(msg2 '❌ 未发现可修改的音频策略文件' '❌ No patchable audio policy file found')"
+fi
+
+if [ -n "$ACT_UID" ]; then
+  if [ "$IS_EN" = 1 ]; then
+    CLIENT_LINE="${ACT_NAME:-uid:$ACT_UID} requesting $(fmt_khz "${ACT_RATE:-?}") (${ACT_FMT:-?})"
+  else
+    CLIENT_LINE="${ACT_NAME:-uid:$ACT_UID} 请求 $(fmt_khz "${ACT_RATE:-?}")（${ACT_FMT:-?}）"
+  fi
+else
+  CLIENT_LINE="$(msg2 '当前未检测到正在播放的音频流（请边放歌边校验）' 'No active playback detected (play music while checking)')"
+fi
+
+DAC_BRIEF=""
+if [ -n "${DAC_MODEL:-}" ] && [ "${DAC_MAX_HZ:-0}" -gt 0 ] 2>/dev/null; then
+  DAC_BRIEF="${DAC_MODEL} ($(msg2 '最高支持 ' 'max ')$(fmt_khz "$DAC_MAX_HZ"))"
+elif [ -n "${DAC_MODEL:-}" ]; then
+  DAC_BRIEF="${DAC_MODEL}"
+fi
+
+if [ "${USBFS_N:-0}" -gt 0 ] 2>/dev/null; then
+  OUTPUT_LINE="$(msg2 "播放器独占 USB 驱动直连 DAC（usbfs ×${USBFS_N}）" "App exclusive USB driver direct to DAC (usbfs ×${USBFS_N})")"
+  VERDICT_LINE="$(msg2 'ℹ️ 当前由播放器自带 USB 驱动直连解码器，已绕开安卓音频栈（本模块不介入，以解码器显示为准）' 'ℹ️ Player USB exclusive driver is bypassing the Android audio stack directly to your DAC (module not in path)')"
+elif [ -n "$OUT_FMT" ]; then
+  if [ "$IS_EN" = 1 ]; then
+    OUTPUT_LINE="${OUT_CHAN:-USB Output} → ${OUT_BITS:-?} @ $(fmt_khz "${OUT_RATE:-?}")${DAC_BRIEF:+ · $DAC_BRIEF}"
+  else
+    OUTPUT_LINE="${OUT_CHAN:-USB 输出} → ${OUT_BITS:-?} @ $(fmt_khz "${OUT_RATE:-?}")${DAC_BRIEF:+ · $DAC_BRIEF}"
+  fi
+  if [ "$APPLIED" != yes ]; then
+    VERDICT_LINE="$(msg2 '❌ 模块未挂载：当前走系统原厂策略，请先点击「应用并生效」' '❌ Module not mounted: running stock policy — tap Apply first')"
+  elif [ -n "$ACT_RATE" ] && [ -n "$OUT_RATE" ] && [ "$ACT_RATE" -gt "$OUT_RATE" ] 2>/dev/null; then
+    if [ "${USB_MIXED:-no}" = yes ]; then
+      if [ "$IS_EN" = 1 ]; then
+        VERDICT_LINE="⚠️ Downsampled via mixer: App requested $(fmt_khz "$ACT_RATE"), but output fell back to mixer $(fmt_khz "$OUT_RATE") (${OUT_CHAN:-mixer}). Re-apply the module or enable Hi-Res/Direct output in your player."
+      else
+        VERDICT_LINE="⚠️ 走混音通道被降采样：App 请求 $(fmt_khz "$ACT_RATE")，实际回落到混音通道 $(fmt_khz "$OUT_RATE")（${OUT_CHAN:-混音}）。请重新点击「应用并生效」，或在播放器内开启高解析/直通输出。"
+      fi
+    elif [ "${DAC_MAX_HZ:-0}" -gt 0 ] && [ "$OUT_RATE" -lt "$DAC_MAX_HZ" ] && [ "$ACT_RATE" -le "$DAC_MAX_HZ" ] 2>/dev/null; then
+      if [ "$IS_EN" = 1 ]; then
+        VERDICT_LINE="⚠️ Output capped below DAC limit: App requested $(fmt_khz "$ACT_RATE"), DAC supports $(fmt_khz "$DAC_MAX_HZ"), but output is $(fmt_khz "$OUT_RATE"). Check your Direct Ceiling / HiFi Rate setting and re-apply."
+      else
+        VERDICT_LINE="⚠️ 未达到解码器能力上限：App 请求 $(fmt_khz "$ACT_RATE")，解码器支持 $(fmt_khz "$DAC_MAX_HZ")，但实际仅输出 $(fmt_khz "$OUT_RATE")（并非硬件上限）。请检查直通上限 / HiFi 通道率设置并重新应用。"
+      fi
+    else
+      if [ "$IS_EN" = 1 ]; then
+        VERDICT_LINE="✅ Working (DAC hardware ceiling): App requested $(fmt_khz "$ACT_RATE"), output at ${OUT_BITS:-?} / $(fmt_khz "$OUT_RATE") (max supported by this DAC)."
+      else
+        VERDICT_LINE="✅ 模块已生效（受解码器硬件上限限制）：App 请求 $(fmt_khz "$ACT_RATE")，已按解码器最高能力 ${OUT_BITS:-?} / $(fmt_khz "$OUT_RATE") 输出。"
+      fi
+    fi
+  elif [ -n "$ACT_RATE" ] && [ -n "$OUT_RATE" ] && [ "$ACT_RATE" = "$OUT_RATE" ] 2>/dev/null; then
+    if [ "$IS_EN" = 1 ]; then
+      VERDICT_LINE="✅ Working · Bit-rate aligned: App and USB output both at ${OUT_BITS:-?} @ $(fmt_khz "$OUT_RATE") (zero resampling)."
+    else
+      VERDICT_LINE="✅ 模块已生效 · 零重采样：音源与 USB 实际输出一致（${OUT_BITS:-?} @ $(fmt_khz "$OUT_RATE")），无降采样也无升采样。"
+    fi
+  elif [ -n "$ACT_RATE" ] && [ -n "$OUT_RATE" ] && [ "$ACT_RATE" -lt "$OUT_RATE" ] 2>/dev/null; then
+    if [ -n "${CONFIG_HIFI:-}" ] && [ "${CONFIG_HIFI}" != "auto" ] && [ "${CONFIG_HIFI}" = "$OUT_RATE" ]; then
+      if [ "$IS_EN" = 1 ]; then
+        VERDICT_LINE="✅ Working (HiFi port pinned to $(fmt_khz "$OUT_RATE")): $(fmt_khz "$ACT_RATE") track is upsampled to $(fmt_khz "$OUT_RATE"). Set HiFi Rate to auto if you want rate switching per track."
+      else
+        VERDICT_LINE="✅ 模块已生效（HiFi 通道已锁定 $(fmt_khz "$OUT_RATE")）：当前 $(fmt_khz "$ACT_RATE") 音源无损升采样至 $(fmt_khz "$OUT_RATE") 输出；如需随曲目自动切换请将 HiFi 通道率设为 auto。"
+      fi
+    else
+      if [ "$IS_EN" = 1 ]; then
+        VERDICT_LINE="✅ Working (upsampled): App $(fmt_khz "$ACT_RATE") → USB ${OUT_BITS:-?} @ $(fmt_khz "$OUT_RATE"). For zero resampling on $(fmt_khz "$ACT_RATE") tracks, align Mixer Rate to $(fmt_khz "$ACT_RATE")."
+      else
+        VERDICT_LINE="✅ 模块已生效（无损升采样）：音源 $(fmt_khz "$ACT_RATE") → USB ${OUT_BITS:-?} @ $(fmt_khz "$OUT_RATE")。若希望此类曲目零重采样，可将混音率对齐到 $(fmt_khz "$ACT_RATE")。"
+      fi
+    fi
+  else
+    if [ "$IS_EN" = 1 ]; then
+      VERDICT_LINE="✅ Active USB output: ${OUT_CHAN:-USB} ${OUT_BITS:-?} @ $(fmt_khz "${OUT_RATE:-?}")"
+    else
+      VERDICT_LINE="✅ 模块已生效：正在通过 ${OUT_CHAN:-USB} 以 ${OUT_BITS:-?} @ $(fmt_khz "${OUT_RATE:-?}") 输出。"
+    fi
   fi
 elif [ -n "${BUILT_RATE:-}" ] && [ -n "${BUILT_BITS:-}" ]; then
   spk_brief=""
-  [ "${SPK_ACTIVE_N:-0}" -gt 0 ] && spk_brief="$spk_brief 扬声器(${SPK_ACTIVE_N})"
-  [ "${EARPIECE_ACTIVE_N:-0}" -gt 0 ] && spk_brief="$spk_brief 听筒(${EARPIECE_ACTIVE_N})"
-  [ "${WIRED_ACTIVE_N:-0}" -gt 0 ] && spk_brief="$spk_brief 3.5mm耳机(${WIRED_ACTIVE_N})"
-  [ -z "$spk_brief" ] && spk_brief="内置输出"
-  OUTPUT_LINE="${BUILT_DEV_NAME:-$spk_brief} (${BUILT_CHAN:-直通/混音}) → ${BUILT_BITS} @ ${BUILT_RATE} Hz"
-  VERDICT_LINE="✅ 内置声卡通道在跑：${BUILT_DEV_NAME:-$spk_brief} 实测按 ${BUILT_BITS} @ ${BUILT_RATE} Hz 真实输出（小尾巴未插）"
+  [ "${SPK_ACTIVE_N:-0}" -gt 0 ] && spk_brief="$spk_brief $(msg2 '扬声器' 'Speaker')"
+  [ "${EARPIECE_ACTIVE_N:-0}" -gt 0 ] && spk_brief="$spk_brief $(msg2 '听筒' 'Earpiece')"
+  [ "${WIRED_ACTIVE_N:-0}" -gt 0 ] && spk_brief="$spk_brief $(msg2 '3.5mm 耳机' '3.5mm Wired')"
+  [ -z "$spk_brief" ] && spk_brief="$(msg2 '内置声卡' 'Built-in Audio')"
+  OUTPUT_LINE="${BUILT_DEV_NAME:-$spk_brief} (${BUILT_CHAN:-mix}) → ${BUILT_BITS} @ $(fmt_khz "${BUILT_RATE}")"
+  if [ "$IS_EN" = 1 ]; then
+    VERDICT_LINE="✅ Module ready (no USB DAC plugged in): ${BUILT_DEV_NAME:-$spk_brief} playing at ${BUILT_BITS} @ $(fmt_khz "${BUILT_RATE}")."
+  else
+    VERDICT_LINE="✅ 模块已就绪（未插小尾巴）：当前由 ${BUILT_DEV_NAME:-$spk_brief} 以 ${BUILT_BITS} @ $(fmt_khz "${BUILT_RATE}") 输出。"
+  fi
 elif [ "${NOTE_RUN:-no}" = yes ]; then
-  OUTPUT_LINE="有 PCM 流在跑（明细见排查段第 5 条）"
-  VERDICT_LINE="✅ 有音频流，规格见第 5 段明细"
+  OUTPUT_LINE="$(msg2 '已检测到 ALSA 活动流（明细见「实时通路」折叠段）' 'Active ALSA stream detected (expand Live Path for details)')"
+  VERDICT_LINE="$(msg2 '✅ 检测到实时音频输出，详情见下方「实时通路」' '✅ Live audio output detected — expand Live Path below for details')"
 elif [ "${PHONE_ACTIVE_N:-0}" -gt 0 ] || [ "${MEDIA_PLAYING_N:-0}" -gt 0 ] 2>/dev/null; then
   spk_brief=""
-  [ "${SPK_ACTIVE_N:-0}" -gt 0 ] && spk_brief="$spk_brief 扬声器(${SPK_ACTIVE_N})"
-  [ "${EARPIECE_ACTIVE_N:-0}" -gt 0 ] && spk_brief="$spk_brief 听筒(${EARPIECE_ACTIVE_N})"
-  [ "${WIRED_ACTIVE_N:-0}" -gt 0 ] && spk_brief="$spk_brief 3.5mm耳机(${WIRED_ACTIVE_N})"
-  [ -z "$spk_brief" ] && spk_brief="内置输出"
-  OUTPUT_LINE="App 在 ${spk_brief} 上播放（未连接 USB DAC）"
-  VERDICT_LINE="ℹ️ 小尾巴未连接：手机 ${spk_brief} 正在播放（媒体 started 流 ${MEDIA_PLAYING_N} 条）"
+  [ "${SPK_ACTIVE_N:-0}" -gt 0 ] && spk_brief="$spk_brief $(msg2 '扬声器' 'Speaker')"
+  [ "${EARPIECE_ACTIVE_N:-0}" -gt 0 ] && spk_brief="$spk_brief $(msg2 '听筒' 'Earpiece')"
+  [ "${WIRED_ACTIVE_N:-0}" -gt 0 ] && spk_brief="$spk_brief $(msg2 '3.5mm 耳机' '3.5mm Wired')"
+  [ -z "$spk_brief" ] && spk_brief="$(msg2 '手机内置扬声器' 'Phone Speaker')"
+  OUTPUT_LINE="$(msg2 "正在通过 ${spk_brief} 播放（未插 USB 小尾巴）" "Playing via ${spk_brief} (no USB DAC connected)")"
+  VERDICT_LINE="$(msg2 "ℹ️ 未连接小尾巴：当前通过 ${spk_brief} 播放，插上小尾巴播放音乐后再校验即可查看直通状态。" "ℹ️ No USB DAC connected: playing via ${spk_brief}. Plug in your USB DAC while playing music to verify passthrough.")"
 else
-  OUTPUT_LINE="此刻没有任何音频在播"
-  VERDICT_LINE="ℹ️ 系统无音频播放：手机扬声器、听筒、有线耳机、USB DAC 都空。插上小尾巴/播一首歌后再点「开始校验」"
+  OUTPUT_LINE="$(msg2 '当前无正在播放的音频流' 'No active audio stream')"
+  VERDICT_LINE="$(msg2 'ℹ️ 请先开始播放一首音乐（保持播放状态），再点击「开始校验」即可看到实际输出采样率与位深。' 'ℹ️ Start playing a track first (keep it playing), then tap Run Check to see the live output rate and bit depth.')"
 fi
 
-printf '%s\n' "==================== 速览 ===================="
-printf '%s\n' "① 模块挂载   : $MOUNT_LINE"
-printf '%s\n' "② 音频客户端 : $CLIENT_LINE"
-printf '%s\n' "③ 实际输出   : $OUTPUT_LINE"
-printf '%s\n' "④ 判定       : $VERDICT_LINE"
-printf '%s\n' "⑤ 扬声器档位 : ${SPK_VERDICT:-未校验（扬声器端口不存在或模块未挂载）}"
-# ⑥ keeps its historical "live（期望 N）" shape and gains the verdict after it,
-# so both the raw values and the 已注入 / 未注入 / 不符 judgement are visible.
-printf '%s\n' "⑥ DSP 位宽强制 : ${CONFIG_DSPBITS:-未设置}（期望 ${SPK_DSP_WANT}）—— ${SPK_DSP_VERDICT}"
-printf '%s\n' "⑦ P0 开机安全网 : bootmode=${P0_MODE} · bootfail=${P0_BF_N} · boot_degraded=$([ -e "$STATE/boot_degraded" ] && echo 有 || echo 无)"
-# ⑧ mixer-rate health: QTI AIDL dialects lock the DSP mixing path to a 48k
-# clock granularity (5ms = 240 frames @ 48k).  A mixer declared 44100 makes
-# AudioFlinger slice at 192 frames (4.35ms), which misaligns with the DSP
-# window by 0.65ms every period -- periodic pops on the speaker path.  Verified
-# on a OnePlus 13 (WSA884x); MTK / HIDL dialects mix 44.1k cleanly.  Warn-only.
-MR_OK=yes
-MR_DETAIL=""
-case "$CONFIG_MIX" in
-  44100)
-    if [ -n "$AIDL_EVID" ]; then
-      MR_HFC="$(printf '%s' "$AIDL_DUMP_FLINGER" | sed -n '/AudioOut_D/,/HAL frame count/p' | sed -n 's/.*HAL frame count: *\([0-9]*\).*/\1/p' | head -n1)"
-      if [ -n "$MR_HFC" ]; then
-        case "$MR_HFC" in
-          192|96|384|768)
-            MR_OK=no
-            MR_DETAIL="HAL frame count: $MR_HFC —— AudioFlinger 在按 44.1k 粒度切流，与 DSP 5ms 窗口每周期错位 → 周期性噗噗杂音" ;;
-          240|480|960)
-            MR_DETAIL="HAL frame count: $MR_HFC —— 仍按 48k 粒度切流，本机未出现时钟粒度错配" ;;
-          *)
-            MR_DETAIL="HAL frame count: $MR_HFC —— 非标准粒度（48k 粒度期望 240/480/960），以实际听感为准" ;;
-        esac
-      else
-        MR_DETAIL="HAL frame count 读不到（播放中重测，或 dumpsys 受限）"
-      fi
-    else
-      MR_DETAIL="非 AIDL 方言（HIDL / 文件路径），44.1k 混音无时钟粒度错配风险"
-    fi ;;
-  *) MR_DETAIL="mixer=${CONFIG_MIX:-48000}（默认/安全）" ;;
-esac
+printf '%s\n' "=============================================="
+printf '%s\n' "$(msg2 '① 模块状态 : ' '① Module   : ')$MOUNT_LINE"
+printf '%s\n' "$(msg2 '② 当前音源 : ' '② Source   : ')$CLIENT_LINE"
+printf '%s\n' "$(msg2 '③ 实际输出 : ' '③ Output   : ')$OUTPUT_LINE"
+printf '%s\n' "$(msg2 '④ 最终结论 : ' '④ Verdict  : ')$VERDICT_LINE"
+
+# Only show extra status lines when the user actually enabled those features or
+# when an active warning/protection needs attention (keeps normal output clean).
+if [ "${CONFIG_SPK:-auto}" != "auto" ] || [ "${CONFIG_SPKBITS:-16}" != "16" ]; then
+  printf '%s\n' "$(msg2 '⑤ 扬声器   : ' '⑤ Speaker  : ')${SPK_VERDICT:-$(msg2 '未校验' 'Not checked')}"
+fi
+if [ "$SPK_DSP_WANT" != "16" ] || [ -n "$SPK_DSP_LIVE" ]; then
+  if [ "$IS_EN" = 1 ]; then
+    printf '%s\n' "⑥ DSP Bit-Width : live=${CONFIG_DSPBITS:-off} (target ${SPK_DSP_WANT}) — NOTE: may affect Bluetooth LE Audio (LC3) game mode; set 16 (off) if affected"
+  else
+    printf '%s\n' "⑥ DSP 位宽强制 : ${CONFIG_DSPBITS:-未设置}（期望 ${SPK_DSP_WANT}）—— ${SPK_DSP_VERDICT}（注意：若蓝牙 LC3 游戏音质异常请改回 16 关闭）"
+  fi
+fi
+if [ "$P0_MODE" != "normal" ] || [ "${P0_BF_N:-0}" -gt 0 ] 2>/dev/null; then
+  if [ "$IS_EN" = 1 ]; then
+    printf '%s\n' "⚠️ Boot Safety Net : mode=${P0_MODE}, bootfail=${P0_BF_N} — re-apply after boot if needed"
+  else
+    printf '%s\n' "⚠️ 开机保护提示 : 当前处于 ${P0_MODE} 模式（连续异常计数 ${P0_BF_N}），如需重新激活请点「应用并生效」"
+  fi
+fi
 if [ "$CONFIG_MIX" = 44100 ] && [ -n "$AIDL_EVID" ]; then
-  printf '%s\n' "⑧ 混音率健康 : ⚠️ MIXER_RATE=44100 + QTI AIDL 方言（$AIDL_EVID）—— DSP 混音通路锁 48k 时钟粒度，44.1k 会产生周期性杂音（一加13 真机验证）。修复：hifi set mixer 48000 && hifi apply"
-  [ -n "$MR_DETAIL" ] && printf '%s\n' "                $MR_DETAIL"
-elif [ "$CONFIG_MIX" = 44100 ]; then
-  printf '%s\n' "⑧ 混音率健康 : ✅ MIXER_RATE=44100（MTK / HIDL 方言，全链干净）"
-else
-  printf '%s\n' "⑧ 混音率健康 : ✅ $MR_DETAIL"
+  if [ "$IS_EN" = 1 ]; then
+    printf '%s\n' "⚠️ Mixer 44.1 kHz Warning : Qualcomm AIDL DSP locks speaker clock to 48 kHz; if you hear pops, switch Mixer Rate to 48 kHz."
+  else
+    printf '%s\n' "⚠️ 混音率提示 : 当前为高通 AIDL 机型 + 44.1 kHz 混音，若外放出现杂音请将全局混音率改回 48 kHz。"
+  fi
 fi
 printf '%s\n' "=============================================="
 printf '%s\n' ""
-printf '%s\n' "---- 排查明细（遇到问题把下面整段附在 issue 里）----"
+printf '%s\n' "$(t probe.l5376)"
 
 if [ "$APPLIED" = yes ]; then
-  printf '配置层 : 补丁已挂载（%s 个文件）\n' "$MOUNTED_N"
+  printf "$(t probe.l5377)" "$MOUNTED_N"
 else
-  printf '配置层 : 补丁【未】挂载 —— 先应用或重启，其余判断都不成立\n'
+  printf "$(t probe.l5378)"
 fi
-printf '端口   : USB[%s] WIRED[%s] DIRECT[%s] MIX[%s] SPK[%s]\n' \
+printf "$(t probe.l5379)" \
        "$(ports_disp "$USB_PORTS" 无)" "$(ports_disp "$WIRED_PORTS" 无)" \
        "$(ports_disp "$DIR_PORTS" 无)" "$(ports_disp "$MIX_PORTS" 无)" \
        "$(ports_disp "$SPK_PORTS" 无)"
 
 # ⑤ 详细展开: 列出扬声器端口在补丁里的 profile, 让上面的 ⑤ 一行可对照
 if [ "$SPK_PORT_SCAN" = "yes" ] && [ -n "$SPK_INFO" ]; then
-  printf '扬声器端口（读取自挂载中的策略文件）:\n'
+  printf "$(t probe.l5380)"
   printf '%s\n' "$SPK_INFO" | awk -F'|' '
     $2 == "MULTI" { printf "  · %s: (多率保留, 模块未触碰 — 通常是 ROM 自留接口)\n", $1; next }
     $2 != "" { printf "  · %s: 钉死率=%s Hz  /  INT_24_BIT=%s  /  INT_32_BIT=%s\n", $1, $2, ($3==1?"yes":"no"), ($4==1?"yes":"no") }
   '
-  printf '扬声器档位校验 : 期望采样率=%s 位深上限=%sbit\n' \
+  printf "$(t probe.l5381)" \
     "${CONFIG_SPK:-auto}" "${CONFIG_SPKBITS:-16}"
 fi
 case "${D_VERDICT:-}" in
-  D1) printf '链路层 : D1 —— 本机内核没导出 pcm 目录，/proc 观察通道不可用；以 5b/5c 为准\n' ;;
-  D2) printf '链路层 : D2 —— ALSA 上没有流：检测时暂停了，或播放器自带驱动独占（4b/5c）\n' ;;
-  D3) printf '链路层 : D3 —— 有 PCM 流在跑，看第 5 段每条 stream 的 rate/format 与 owner\n' ;;
-  *)  printf '链路层 : 未判定\n' ;;
+  D1) printf "$(t probe.l5382)" ;;
+  D2) printf "$(t probe.l5383)" ;;
+  D3) printf "$(t probe.l5384)" ;;
+  *)  printf "$(t probe.l5385)" ;;
 esac
 if [ "${USBFS_N:-0}" -gt 0 ] 2>/dev/null; then
-  printf 'USB 侧 : 小尾巴被 usbfs 接管 → 播放器自带 USB 驱动独占中\n'
-  printf '         音乐免混音直连 DAC，本模块与它无关；dumpsys 的活动输出是幽灵路由，别看它\n'
+  printf "$(t probe.l5386)"
+  printf "$(t probe.l5387)"
 elif [ "${USB_ACTIVE_N:-0}" -gt 0 ] 2>/dev/null; then
   if [ "${USB_DIRECT:-no}" = yes ]; then
-    printf 'USB 侧 : 有活动输出走【直通 %s】→ 模块在链路上（5b 原文即证据）\n' "$(ports_disp "$DIR_PORTS" direct)"
+    printf "$(t probe.l5388)" "$(ports_disp "$DIR_PORTS" direct)"
   elif [ "${USB_HIFI:-no}" = yes ]; then
-    printf 'USB 侧 : 有活动输出走【hifi 专用输出】→ 按 DAC 动态能力协商（见 5c 说明）\n'
+    printf "$(t probe.l5389)"
   elif [ "${USB_MIXED:-no}" = yes ]; then
-    printf 'USB 侧 : 有活动输出走【混音路径】→ 位深由 App 的请求决定（见 5c 说明）\n'
+    printf "$(t probe.l5390)"
   else
-    printf 'USB 侧 : 有活动输出到 USB，端口名未识别（见 5b 原文）\n'
+    printf "$(t probe.l5391)"
   fi
 elif [ "${NOTE_RUN:-no}" = yes ]; then
-  printf 'USB 侧 : 第 5 段有流但 dumpsys 无活动 USB 输出 —— 以第 5 段为准\n'
+  printf "$(t probe.l5392)"
 elif [ "${PHONE_ACTIVE_N:-0}" -gt 0 ] || [ "${MEDIA_PLAYING_N:-0}" -gt 0 ] 2>/dev/null; then
   # No DAC connected, but the phone's own speaker / earpiece / wired is
   # carrying audio.  v1.9's [7] segment now distinguishes this from "system
   # silent": the module is correctly IDLE on the USB side and the user is
   # listening through the phone -- no warning needed.
-  printf 'USB 侧 : 小尾巴未连接 —— 5b 段已扫到本机扬声器/听筒/有线耳机上有 %s 条活跃输出（speaker %s / earpiece %s / wired %s / 媒体 started 流 %s）\n' \
+  printf "$(t probe.l5393)" \
     "$PHONE_ACTIVE_N" "$SPK_ACTIVE_N" "$EARPIECE_ACTIVE_N" "$WIRED_ACTIVE_N" "$MEDIA_PLAYING_N"
 else
-  printf 'USB 侧 : 系统无音频播放（扬声器、听筒、有线耳机、 USB DAC 都空）\n'
+  printf "$(t probe.l5394)"
 fi
 if [ "${USBFS_N:-0}" -gt 0 ] 2>/dev/null; then
-  printf '归属   : 播放器自带 USB 驱动独占（usbfs×%s）——「独占 USB 输出」开启形态，模块在链路外\n' "${USBFS_N}"
+  printf "$(t probe.l5395)" "${USBFS_N}"
 elif [ -n "${ACT_NAME:-}" ] && [ -n "${OUT_FMT:-}" ]; then
-  printf '归属   : %s 经 %s 通道输出 %s @ %s Hz —— 链路归属明确\n' "${ACT_NAME}" "${OUT_CHAN:-USB}" "${OUT_BITS:-?}" "${OUT_RATE:-?}"
+  printf "$(t probe.l5396)" "${ACT_NAME}" "${OUT_CHAN:-USB}" "${OUT_BITS:-?}" "${OUT_RATE:-?}"
 elif [ "${USB_ACTIVE_N:-0}" -gt 0 ] 2>/dev/null; then
-  printf '归属   : 有活动 USB 输出，客户端未识别（明细见 5b 客户端段）\n'
+  printf "$(t probe.l5397)"
 elif [ "${NOTE_MODE:-}" = android ]; then
-  printf '归属   : Android 音频栈（audioserver）-> 本模块在链路上\n'
+  printf "$(t probe.l5398)"
 elif [ "${NOTE_MODE:-}" = app ]; then
-  printf '归属   : 疑似 App 自带 USB 驱动 -> 本模块不参与\n'
+  printf "$(t probe.l5399)"
 elif [ "${NOTE_RUN:-no}" = yes ]; then
-  printf '归属   : 有 PCM 流在跑，明细见第 5 段\n'
+  printf "$(t probe.l5400)"
 elif [ "${PHONE_ACTIVE_N:-0}" -gt 0 ] || [ "${MEDIA_PLAYING_N:-0}" -gt 0 ] 2>/dev/null; then
-  printf '归属   : 手机扬声器/听筒/有线耳机在播（媒体 started 流 %s 条） —— 模块在 USB 侧处于空载（无小尾巴可介入），属正常形态\n' "$MEDIA_PLAYING_N"
+  printf "$(t probe.l5401)" "$MEDIA_PLAYING_N"
 else
-  printf '归属   : 系统无音频播放 —— 播一首歌或插上小尾巴后再跑本校验\n'
+  printf "$(t probe.l5402)"
 fi
 # ---- ⑥ DSP 位宽强制 (SPK_DSP_BITS, v2.0.0 WP1) ------------------------------
 # One summary line (⑥) is not a check: it shows the raw property and the wanted
 # value, but never says whether they MATCH.  This block does, and it also
 # states the limit of what the module can guarantee.
-printf '\n---- ⑥ DSP 位宽强制（SPK_DSP_BITS → persist.vendor.audio_hal.dsp_bit_width_enforce_mode）----\n'
-printf '配置期望    : SPK_DSP_BITS=%s' "$SPK_DSP_WANT"
+printf "$(t probe.l5403)"
+printf "$(t probe.l5404)" "$SPK_DSP_WANT"
 case "$SPK_DSP_WANT" in
-  16)   printf '（16 = 关闭，apply 不注入任何属性）\n' ;;
-  24|32) printf '（apply 会 setprop %s）\n' "$SPK_DSP_WANT" ;;
+  16)   printf "$(t probe.l5405)" ;;
+  24|32) printf "$(t probe.l5406)" "$SPK_DSP_WANT" ;;
 esac
-printf 'live 属性   : %s\n' "${CONFIG_DSPBITS:-（空 —— 没设过，或已被 restore 清除）}"
-printf '判定        : %s\n' "$SPK_DSP_VERDICT"
-printf '  下一步    : %s\n' "$SPK_DSP_HINT"
-printf '  服务侧    : service.sh 会在 audioserver 健康的分支里按 config 幂等补一次\n'
-printf '              （用于 HAL 先于 late_start 启动、首启读不到值的情况）\n'
+printf "$(t probe.l5407)" "${CONFIG_DSPBITS:-（空 —— 没设过，或已被 restore 清除）}"
+printf "$(t probe.l5408)" "$SPK_DSP_VERDICT"
+printf "$(t probe.l5409)" "$SPK_DSP_HINT"
+printf "$(t probe.l5410)"
+printf "$(t probe.l5411)"
 printf '  能力边界  : 这个属性是"请求"，不是"保证"。只有 ROM 的 audio HAL 自己去读\n'
-printf '              persist.vendor.audio_hal.dsp_bit_width_enforce_mode 时才会生效；\n'
-printf '              HAL 不读它（多数 AOSP / 部分厂商 HAL 就是这样）则本项无可闻效果，\n'
-printf '              模块没法从外部强制。真实的位宽以第 5 段协商结果为准。\n'
+printf "$(t probe.l5412)"
+printf "$(t probe.l5413)"
+printf "$(t probe.l5414)"
 
 # ---- ⑦ P0 开机安全网 (v2.0.0) ----------------------------------------------
 # The safety net is what keeps a rejected patch from ending in a stuck boot
 # animation, so a doctor run that stays silent about it cannot answer "did the
 # safety net do its job?".  Everything below is read-only.
-printf '\n---- ⑦ P0 开机安全网（v2.0.0 防卡开机：状态目录 %s）----\n' "$STATE"
+printf "$(t probe.l5415)" "$STATE"
 printf 'bootmode    : %s\n' "$P0_MODE_SHORT"
 case "$P0_MODE" in
-  degraded)      printf '  含义      : 上次开机 post-fs-data 里的 boot 阶段超过 8s 没回来，post-fs-data.sh 记下\n              boot_degraded 并跳过本次挂载，先保住一台能用的手机（P0-1）。\n              下一次开机 service.sh 确认 audioserver 健康后会清掉这个标记并恢复挂载。\n' ;;
-  discover-only) printf '  含义      : 安装 / 升级后的首启只扫描并生成补丁、不挂载（P0-3），所以这一刻\n              报告里的「未挂载」是设计内行为，不是故障；重启一次即生效。\n' ;;
-  *)             printf '  含义      : boot 阶段按预期完成，安全网没有被触发。\n' ;;
+  degraded)      printf "$(t probe.l5416)" ;;
+  discover-only) printf "$(t probe.l5417)" ;;
+  *)             printf "$(t probe.l5418)" ;;
 esac
-printf '标记        : boot_degraded  %s\n' "$P0_DG_TXT"
+printf "$(t probe.l5419)" "$P0_DG_TXT"
 printf '              firstboot_done %s\n' "$P0_FB_TXT"
-printf '熔断计数    : bootfail.count %s\n' "$P0_BF_TXT"
+printf "$(t probe.l5420)" "$P0_BF_TXT"
 if [ "$P0_BREAK_N" -gt 0 ] 2>/dev/null; then
-  printf '              last.log 里出现过 %s 次 BOOTFAIL-CIRCUIT-BREAK（历史记录，未必是本次状态）\n' "$P0_BREAK_N"
+  printf "$(t probe.l5421)" "$P0_BREAK_N"
 fi
-printf '恢复方式    : %s\n' "$P0_RECOVER"
+printf "$(t probe.l5422)" "$P0_RECOVER"
 printf 'late_start  : %s\n' "$P0_SA_TXT"
-printf '  说明      : bootmode 与熔断计数来自模块状态目录；「安全网是否真的在跑」由上面这行\n'
-printf '              boot verify 记录回答 —— 没有记录是 service.sh 没跑到，不等于已生效。\n'
-printf '  备注      : 本项与音频链路判定无关：degraded / discover-only 都是安全网按设计自保，\n'
-printf '              不会改变本段 ①..⑤ 对采样率与位深的结论。\n'
+printf "$(t probe.l5423)"
+printf "$(t probe.l5424)"
+printf "$(t probe.l5425)"
+printf "$(t probe.l5426)"
 
-printf '\n下一步 : 播放中重跑本命令，看速览 ④ ——\n'
-printf '         不开独占时出现 ✅ 模块生效 / ✓ 直通 / ✓ HiFi 通道 = 模块在链路上正常干预；\n'
-printf '         出现 ℹ️ usbfs 接管 = 独占已开（App 直连 DAC，模块在链路外，属正常形态）；\n'
-printf '         没插 DAC 时出现 ℹ️ 小尾巴未连接 = 手机扬声器/听筒在播（属正常）；\n'
-printf '         异常时把「排查明细」整段发回来可继续定位。\n'
+printf "$(t probe.l5427)"
+printf "$(t probe.l5428)"
+printf "$(t probe.l5429)"
+printf "$(t probe.l5430)"
+printf "$(t probe.l5431)"
 hr
 fi   # want_core  ->  sections [1]..[7]
 
@@ -1517,35 +1626,35 @@ fi   # want_core  ->  sections [1]..[7]
 #   ③ 音频输出在系统里的真实路径（逻辑端口所属文件 + 内核设备节点 + 声卡号）
 # ==============================================================================
 if want_adapt; then
-sec 8 "机型适配信息（换机型 / 无效时请把本段整段贴给维护者）"
+sec 8 "$(t probe.l5432)"
 
-printf '设备       : %s (%s)\n' "$(getprop ro.product.device 2>/dev/null)" "$(getprop ro.product.model 2>/dev/null)"
-printf '平台       : %s %s\n' "$(getprop ro.soc.model 2>/dev/null)" "$(getprop ro.board.platform 2>/dev/null)"
-printf '系统       : SDK %s  %s\n' "$(getprop ro.build.version.sdk 2>/dev/null)" "$(getprop ro.build.display.id 2>/dev/null)"
+printf "$(t probe.l5433)" "$(getprop ro.product.device 2>/dev/null)" "$(getprop ro.product.model 2>/dev/null)"
+printf "$(t probe.l5434)" "$(getprop ro.soc.model 2>/dev/null)" "$(getprop ro.board.platform 2>/dev/null)"
+printf "$(t probe.l5435)" "$(getprop ro.build.version.sdk 2>/dev/null)" "$(getprop ro.build.display.id 2>/dev/null)"
 printf 'SELinux    : %s\n' "$(getenforce 2>/dev/null || echo unknown)"
 printf 'audioserver: %s\n' "$(getprop init.svc.audioserver 2>/dev/null)"
 printf '模块       : %s v%s\n' "$MOD_ID" "$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null)"
 
-printf '\n--- ① 框架自己说它在读哪个配置 ---\n'
+printf "$(t probe.l5436)"
 cs="$(dumpsys media.audio_policy 2>/dev/null | sed -n 's/.*Config source: *//p' | head -n1 | tr -d '\r')"
 if [ -n "$cs" ]; then
   printf '  Config source : %s\n' "$cs"
   case "$cs" in
-    /*) printf '  → 是一个文件路径，模块会优先补它\n' ;;
-    *)  printf '  → 不是文件路径（例如 AIDL HAL = 策略由 HAL 自带），此时只能靠 HAL 库那一层\n' ;;
+    /*) printf "$(t probe.l5437)" ;;
+    *)  printf "$(t probe.l5438)" ;;
   esac
 else
-  printf '  (读不到：audioserver 未运行或 dumpsys 被拒)\n'
+  printf "$(t probe.l5439)"
 fi
 
-printf '\n--- ② 模块上次扫描的结论（策略文件 + 每个为什么补 / 为什么跳过）---\n'
+printf "$(t probe.l5440)"
 if [ -r "$STATE/report.txt" ]; then
   sed 's/^/  /' "$STATE/report.txt"
 else
-  printf '  (没有扫描报告：模块可能从未成功扫描，或 state 目录被清)\n'
+  printf "$(t probe.l5441)"
 fi
 
-printf '\n--- ③ 本机实时存在的策略/配置文件（不依赖模块的判断）---\n'
+printf "$(t probe.l5442)"
 _found=0
 for r in /odm /vendor /system/vendor /product /system/etc /system/product/etc; do
   [ -d "$PROOT$r" ] || continue
@@ -1554,7 +1663,7 @@ for r in /odm /vendor /system/vendor /product /system/etc /system/product/etc; d
         printf '  %-64s %s bytes\n' "$f" "$(wc -c <"$f" 2>/dev/null | tr -d ' ')"
       done
 done
-printf '  --- 各文件用的方言（决定改写规则）---\n'
+printf "$(t probe.l5443)"
 for r in /odm /vendor /system/vendor /system/etc; do
   [ -d "$PROOT$r" ] || continue
   find "$PROOT$r" -maxdepth 6 -type f -name '*audio_policy_configuration*.xml' 2>/dev/null \
@@ -1568,16 +1677,16 @@ for r in /odm /vendor /system/vendor /system/etc; do
       done
 done
 
-printf '\n--- ④ 音频输出在系统里的真实路径 ---\n'
-printf '  逻辑层（策略里 USB / WIRED / DIRECT 输出口，以及它们所属的文件）:\n'
+printf "$(t probe.l5444)"
+printf "$(t probe.l5445)"
 for f in $POLICY_FILES; do
   real="${POLICY_ROOT:-}${f}"
   [ -r "$real" ] || continue
   hits="$(port_scan "$real" | grep -E '^(USB|WIRED|DIR)\|' | sed 's/|/ /' | tr '\n' ';')"
   [ -n "$hits" ] && printf '    %s\n        %s\n' "$f" "$hits"
 done
-[ -n "$POLICY_FILES" ] || printf '    (没有生效中的策略文件)\n'
-printf '  物理层（内核导出给 Android 的声卡与 PCM 节点）:\n'
+[ -n "$POLICY_FILES" ] || printf "$(t probe.l5446)"
+printf "$(t probe.l5447)"
 if [ -d "$CARD_ROOT" ]; then
   [ -r "$CARD_ROOT/cards" ] && sed 's/^/    /' "$CARD_ROOT/cards"
   for pcm in "$CARD_ROOT"/card[0-9]*/pcm*c "$CARD_ROOT"/card[0-9]*/pcm*p; do
@@ -1587,13 +1696,13 @@ if [ -d "$CARD_ROOT" ]; then
     [ -e "$st" ] && printf '    %s\n' "${st#$CARD_ROOT/}"
   done
 else
-  printf '    %s 不存在（内核未导出，无法读取）\n' "$CARD_ROOT"
+  printf "$(t probe.l5448)" "$CARD_ROOT"
 fi
-printf '  框架侧（dumpsys 里 USB 设备绑定的声卡号）:\n'
+printf "$(t probe.l5449)"
 dumpsys media.audio_policy 2>/dev/null | grep -o 'card=[0-9]*;device=[0-9]*' | sort -u | sed 's/^/    @:/' | head -8
 dumpsys media.audio_policy 2>/dev/null | grep -o '"USB Device Out"\|"USB Headset Out"\|"Wired Headset Out"\|"Wired Headphones Out"' | sort -u | sed 's/^/    端口: /'
 
-printf '\n--- ⑤ USB HAL 库（第二层的目标）---\n'
+printf "$(t probe.l5450)"
 _n=0
 for d in /odm/lib64 /odm/lib /vendor/lib64 /vendor/lib /system/vendor/lib64 /system/vendor/lib /system/lib64 /system/lib; do
   for l in libalsautils.so libalsautilsv2.so; do
@@ -1602,25 +1711,25 @@ for d in /odm/lib64 /odm/lib /vendor/lib64 /vendor/lib /system/vendor/lib64 /sys
     ls -l "$PROOT$d/$l" 2>/dev/null | sed 's/^/  /'
   done
 done
-[ "$_n" = 0 ] && printf '  （本机没有 libalsautils{,v2}.so —— 第二层无目标，模块会跳过，属正常结果）\n'
+[ "$_n" = 0 ] && printf "$(t probe.l5451)"
 
-printf '\n--- ⑥ 策略基线（模块挂载的内容就是由这些原厂件生成的）---\n'
+printf "$(t probe.l5452)"
 if [ -d "$STATE/stock" ] && [ -n "$(ls -A "$STATE/stock" 2>/dev/null)" ]; then
   for a in "$STATE"/stock/*; do
     [ -f "$a" ] || continue
     printf '  %-52s %8s bytes\n' "$(basename "$a")" "$(wc -c <"$a" 2>/dev/null | tr -d ' ')"
   done
 else
-  printf '  (没有归档：模块尚未成功补丁过任何文件)\n'
+  printf "$(t probe.l5453)"
 fi
 
-printf '\n--- 反馈时请附上 ---\n'
-printf '  1) 本段 [8] 整段（含 ①②③④⑤⑥）\n'
+printf "$(t probe.l5454)"
+printf "$(t probe.l5455)"
 printf '  2) 本段 [7] 的"排查明细"整段\n'
-printf '  3) 一句话：型号 / 系统版本 / 小尾巴型号 / 现象（无声、卡在 96k、还是完全没反应）\n'
-printf '  想一次性导出成文件的话：在管理器终端执行\n'
+printf "$(t probe.l5456)"
+printf "$(t probe.l5457)"
 printf '     sh /data/adb/modules/%s/bin/hifi report\n' "$MOD_ID"
-printf '  它会写到 /data/local/tmp/hifi_src_bypass_report.txt，无需 root 即可 adb pull 取回。\n'
+printf "$(t probe.l5458)"
 hr
 
 # --- 8·A SmartPA 检测（扬声器档位的物理天花板） -----------------------------
@@ -1631,7 +1740,7 @@ hr
 # WSA883x 及更新型号数字接口支持到 384k，但 ADSP 侧扬声器保护/EQ 的
 # 处理率通常仍 ≤48k，更高档位没有可闻收益。
 # 探测手段按优先级排列，全部失败时明确说"未识别"，绝不空段、绝不报错。
-printf '\n--- SmartPA 检测（扬声器档位的物理天花板）---\n'
+printf "$(t probe.l5459)"
 _SP_MODEL=""
 _SP_EVID=""
 
@@ -1682,14 +1791,14 @@ if [ -z "$_SP_MODEL" ]; then
 fi
 
 case "$_SP_MODEL" in
-  WSA881x) printf 'SmartPA: WSA881x（WSA881x 内核驱动 DAI 硬锁 48kHz/S16——SPK 采样率档位超过 48k 在此机型物理无效）\n' ;;
-  WSA883x|WSA884x) printf 'SmartPA: %s（数字层支持高率，但 ADSP 扬声器处理率通常 ≤48k，>48k 档位无可闻收益，功耗增加）\n' "$_SP_MODEL" ;;
-  CS35L4x|TFA98xx) printf 'SmartPA: %s（第三方 SmartPA：片上 DSP 自带保护/EQ，>48k 档位收益以实测为准）\n' "$_SP_MODEL" ;;
-  WSA)     printf 'SmartPA: WSA 系列（具体型号未定，SPK 档位效果以实测为准；证据：%s）\n' "$_SP_EVID" ;;
-  *)       printf 'SmartPA: 未识别（型号未知，SPK 档位效果以实测为准）\n' ;;
+  WSA881x) printf "$(t probe.l5460)" ;;
+  WSA883x|WSA884x) printf "$(t probe.l5461)" "$_SP_MODEL" ;;
+  CS35L4x|TFA98xx) printf "$(t probe.l5462)" "$_SP_MODEL" ;;
+  WSA)     printf "$(t probe.l5463)" "$_SP_EVID" ;;
+  *)       printf "$(t probe.l5464)" ;;
 esac
-[ -n "$_SP_EVID" ] && printf '  证据: %s\n' "$_SP_EVID"
-[ -z "$_SP_EVID" ] && printf '  （无内核日志/sysfs/厂商库线索；dmesg 需要 root，非 root 下信息更少）\n'
+[ -n "$_SP_EVID" ] && printf "$(t probe.l5465)" "$_SP_EVID"
+[ -z "$_SP_EVID" ] && printf "$(t probe.l5466)"
 unset _SP_MODEL _SP_EVID _dm _d _l
 
 # --- 8·A2 PA mixer 控件快照（社区回传 → 新机型映射的数据源） ------------------
@@ -1697,7 +1806,7 @@ unset _SP_MODEL _SP_EVID _dm _d _l
 # `hifi pa scan` 的全量 snapshot + tinymix dump 里所有 PA 相关控件的原始行
 # （tfa / wsa / aw_ / cs35 / smartpa，大小写不敏感）。这是纯读操作：
 # 用户把 [8] 段整段贴回，维护者就能从控件名直接推新的后端映射。
-printf '\n--- PA mixer 控件快照（回传用：贴回本段即可帮忙适配新机型）---\n'
+printf "$(t probe.l5467)"
 # tinymix userland: the PATH binary, or the module's static fallback
 # (bin/tinymix_min, same legacy 3-field dialect as the real tinymix -- see
 # bin/hifi).  `_PA_TMIX` is the command actually invoked; the banner names it
@@ -1711,18 +1820,18 @@ fi
 if [ -n "$_PA_TMIX" ]; then
   _pa_snap="$STATE/pa.txt"
   if [ -r "$_pa_snap" ]; then
-    printf '  -- hifi pa scan 快照 (%s) --\n' "$_pa_snap"
+    printf "$(t probe.l5468)" "$_pa_snap"
     sed 's/^/  /' "$_pa_snap"
   else
-    printf '  （无 %s 快照：先执行一次 hifi pa scan 可让本段更完整）\n' "$_pa_snap"
+    printf "$(t probe.l5469)" "$_pa_snap"
   fi
-  printf '  -- tinymix dump 中的 PA 相关控件（%s）--\n' "$(basename "$_PA_TMIX")"
+  printf "$(t probe.l5470)" "$(basename "$_PA_TMIX")"
   "$_PA_TMIX" 2>/dev/null | tr -d '\r' | grep -iE 'tfa|wsa|aw_|awinic|cs35|smartpa|speaker boost' | sed 's/^/  /'
   _pa_hits_n="$("$_PA_TMIX" 2>/dev/null | tr -d '\r' | grep -icE 'tfa|wsa|aw_|awinic|cs35|smartpa|speaker boost')"
-  [ "$_pa_hits_n" -eq 0 ] && printf '  （dump 中无 PA 相关控件：本机 PA 可能不经 mixer 暴露）\n'
+  [ "$_pa_hits_n" -eq 0 ] && printf "$(t probe.l5471)"
   unset _pa_snap _pa_hits_n _PA_TMIX
 else
-  printf '  （tinymix 不可用：本段跳过）\n'
+  printf "$(t probe.l5472)"
 fi
 
 # --- 8·B USB offload 检测（本模块 USB 解锁会不会被 ADSP 旁路） ---------------
@@ -1730,7 +1839,7 @@ fi
 # 高通 USB offload（ADSP 直驱 USB，内核 qc_audio_offload / snd-usb-audio-qcom）
 # 路径上采样率由 ADSP 决策，libalsautils 的 52 字节表与策略 XML 都不在链路上
 # —— 模块的 USB 解锁会静默失效。这里把这件事在出问题之前就告诉用户。
-printf '\n--- USB offload 检测（USB 解锁是否会被 ADSP 旁路）---\n'
+printf "$(t probe.l5473)"
 _UO_N=0
 _UO_WHY=""
 _gp="$(getprop 2>/dev/null | grep -iE 'usboffload|usb_offload' | tr -d '\r')"
@@ -1759,12 +1868,12 @@ if [ -r "$CARD_ROOT/cards" ]; then
 fi
 
 if [ "$_UO_N" -gt 0 ]; then
-  printf '⚠ 检测到高通 USB offload 路径：本模块的 USB HAL 表解锁可能不参与采样率决策\n'
-  printf '  （ADSP 直驱 USB）。若 USB DAC 仍卡 96k，这是原因，不是模块失效。\n'
+  printf "$(t probe.l5474)"
+  printf "$(t probe.l5475)"
 else
-  printf '未检测到 USB offload：本模块 USB 解锁路径正常。\n'
+  printf "$(t probe.l5476)"
 fi
-[ -n "$_UO_WHY" ] && printf '  证据:%s\n' "$_UO_WHY"
+[ -n "$_UO_WHY" ] && printf "$(t probe.l5477)" "$_UO_WHY"
 unset _UO_N _UO_WHY _gp _p _v _lm _oc
 
 # ==============================================================================
@@ -1776,7 +1885,7 @@ unset _UO_N _UO_WHY _gp _p _v _lm _oc
 # 链路越干净，本模块"零重采样 + 位深补齐"的收益就越直接。
 # 只做检测 + 提示，不碰任何厂商组件。
 # ==============================================================================
-sec 9 "厂商 DSP 状态（类杜比问题的前半段：先让链路纯净）"
+sec 9 "$(t probe.l5478)"
 
 VDSP_N=0
 VDSP_NAMES=""
@@ -1785,7 +1894,7 @@ VDSP_RAW=""
 # --- ① 系统特性声明（pm list features）---
 _fts="$(pm list features 2>/dev/null | grep -iE 'dolby|dirac|dts|audiofx|soundeffect' | tr -d '\r')"
 if [ -n "$_fts" ]; then
-  printf '\n--- ① 系统特性声明（pm list features）---\n'
+  printf "$(t probe.l5479)"
   printf '%s\n' "$_fts" | sed 's/^/  /'
   VDSP_N=$((VDSP_N + 1)); VDSP_NAMES="$VDSP_NAMES features"
   VDSP_RAW="$VDSP_RAW
@@ -1805,7 +1914,7 @@ fi
 # --- ③ Spatializer（系统级空间音效）---
 _spat="$(dumpsys media.audio_policy 2>/dev/null | grep -iE 'spatializer|dolby|dirac' | tr -d '\r' | head -n 8)"
 if [ -n "$_spat" ]; then
-  printf '\n--- ③ Spatializer / 空间音效（dumpsys media.audio_policy）---\n'
+  printf "$(t probe.l5480)"
   printf '%s\n' "$_spat" | sed 's/^/  /'
   VDSP_N=$((VDSP_N + 1)); VDSP_NAMES="$VDSP_NAMES spatializer"
   VDSP_RAW="$VDSP_RAW
@@ -1818,7 +1927,7 @@ for f in /vendor/etc/audio_policy_configuration.xml \
   [ -r "$f" ] || continue
   h="$(stripc "$f" | grep -iE '<effectLibraries>|<effects[ >]' | head -n 4)"
   [ -n "$h" ] || continue
-  printf '\n--- ④ 策略 XML 声明的效果库 ---\n'
+  printf "$(t probe.l5481)"
   printf '  %s:\n' "$f"
   printf '%s\n' "$h" | sed 's/^/    /'
   VDSP_N=$((VDSP_N + 1)); VDSP_NAMES="$VDSP_NAMES xml-effects"
@@ -1835,22 +1944,22 @@ for _t in $VDSP_HITS; do VDSP_C=$((VDSP_C + 1)); done
 VDSP_LIST="$(printf '%s' "$VDSP_HITS" | sed 's/mi sound/Mi Sound/g; s/magic sound/Magic Sound/g; s/oplus audio/Oplus Audio/g; s/\baudiofx\b/AudioFX/g; s/\bdts\b/DTS/g; s/\bdolby\b/Dolby/g; s/\bdirac\b/Dirac/g; s/\bsoundeffect\b/SoundEffect/g; s/ /、/g')"
 
 # --- ⑤ 结论 + 关闭引导 ---
-printf '\n--- ⑤ 结论 ---\n'
+printf "$(t probe.l5482)"
 if [ "$VDSP_N" -gt 0 ]; then
-  printf '  检测到 %s 个厂商 DSP（%s）—— 信号来自：%s。\n' "$VDSP_C" "$VDSP_LIST" \
+  printf "$(t probe.l5483)" "$VDSP_C" "$VDSP_LIST" \
     "$(printf '%s' "$VDSP_NAMES" | sed 's/^ //; s/ /、/g')"
-  printf '  这些 DSP 会在扬声器链路上再加工（空间音频 / 响度补偿 / EQ），\n'
-  printf '  与本模块的「零重采样 + 位深补齐」叠加后听感未必更好。\n'
-  printf '  建议手动关闭（模块不代劳，这是系统设置里的事）：\n'
-  printf '    设置 → 声音与振动 → 音效 / 杜比全景声 / Dirac → 关闭\n'
-  printf '    或（仅 Spatializer）：adb shell settings put global spatializer_mode 0\n'
+  printf "$(t probe.l5484)"
+  printf "$(t probe.l5485)"
+  printf "$(t probe.l5486)"
+  printf "$(t probe.l5487)"
+  printf "$(t probe.l5488)"
 else
-  printf '  未检测到厂商 DSP（纯净）—— 链路里没有额外的加工层。\n'
+  printf "$(t probe.l5489)"
 fi
-printf '\n  说明：以上仅检测，本模块不会替你关闭任何厂商组件；\n'
-printf '  就算全部关掉，「类杜比」的算法本身（虚拟环绕 / 响度模型）也是\n'
-printf '  商业 license + 系统签名锁死的，开源模块做不了，本模块做的是\n'
-printf '  链路纯净：零重采样 + 位深补齐，让原始内容原样到达扬声器。\n'
+printf "$(t probe.l5490)"
+printf "$(t probe.l5491)"
+printf "$(t probe.l5492)"
+printf "$(t probe.l5493)"
 hr
 fi   # want_adapt  ->  sections [8] + [9]
 exit 0

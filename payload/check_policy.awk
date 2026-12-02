@@ -166,10 +166,27 @@ function attr(s, key,   pat, i, j) {
   return substr(s, i, j - i)
 }
 
-function build(f,   i, n, ln, live, t) {
+function strip_direct_counts(s,   v) {
+  # Only maxOpenCount / maxActiveCount within [1..8] may differ on a DIRECT
+  # mixPort opening tag (lifted to prevent seek/gapless mixer fallback).
+  v = attr(s, "maxOpenCount")
+  if (v != "") {
+    if (v !~ /^[0-9]+$/ || (v + 0) < 1 || (v + 0) > 8) return s
+    gsub(/[ \t]*maxOpenCount="[0-9]+"/, "", s)
+  }
+  v = attr(s, "maxActiveCount")
+  if (v != "") {
+    if (v !~ /^[0-9]+$/ || (v + 0) < 1 || (v + 0) > 8) return s
+    gsub(/[ \t]*maxActiveCount="[0-9]+"/, "", s)
+  }
+  return s
+}
+
+function build(f,   i, n, ln, live, t, k, peek, in_dir_head) {
   INC = 0
   sn = 0
   inprof = 0
+  in_dir_head = 0
   hdr = ""
   tail = ""
   rg = ""
@@ -184,6 +201,20 @@ function build(f,   i, n, ln, live, t) {
     if (live ~ /^[ \t]*<mixPort[ \t>]/) {
       t = attr(live, "name")
       if (t != "") { if (f == 1) P1["mixPort:" t] = 1; else P2["mixPort:" t] = 1 }
+      # Peek across this <mixPort ...> opening tag to see if it is a pure
+      # DIRECT source port (may wrap flags onto line 2).
+      peek = live
+      if (index(peek, ">") == 0) {
+        for (k = i + 1; k <= n && k <= i + 6; k++) {
+          peek = peek " " ((f == 1) ? L1[k] : L2[k])
+          if (index(peek, ">") > 0) break
+        }
+      }
+      if (attr(peek, "role") == "source" &&
+          attr(peek, "flags") ~ /DIRECT/ &&
+          attr(peek, "flags") !~ /COMPRESS_OFFLOAD|MMAP_NOIRQ|SPATIALIZER|OFFLOAD|RAW|VOIP/) {
+        in_dir_head = 1
+      }
     }
     if (live ~ /^[ \t]*<devicePort[ \t>]/) {
       t = attr(live, "tagName")
@@ -212,6 +243,7 @@ function build(f,   i, n, ln, live, t) {
     # two skeletons still compare equal afterwards.  Nothing else is allowed
     # to change shape.
     if (live ~ /^[ \t]*<(mixPort|devicePort)[ \t>]/ && live ~ /\/>[ \t]*$/) {
+      if (in_dir_head) { live = strip_direct_counts(live); in_dir_head = 0 }
       t = norm(live)
       sub(/[ \t]*\/>$/, ">", t)
       if (t != "") {
@@ -225,6 +257,11 @@ function build(f,   i, n, ln, live, t) {
         tail = "</" el ">"
       }
       continue
+    }
+
+    if (in_dir_head) {
+      live = strip_direct_counts(live)
+      if (index(live, ">") > 0) in_dir_head = 0
     }
 
     t = norm(live)

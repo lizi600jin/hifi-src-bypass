@@ -1,0 +1,1382 @@
+# HiFi SRC Bypass · English message catalog
+# Format: key<TAB>text
+hifi.l0001	Auto-detect failed: no USB audio device found.
+hifi.l0002	  Plug the dongle in first (or re-seat it), then retry. You can also pick a tier by hand.
+hifi.l0003	  auto / detect  : read the dongle's ceiling and configure to match (recommended)
+hifi.l0004	FAIL:coefficient self-check failed (%s): this device's awk lacks the precision\n
+hifi.l0005	!! control %s write failed (tinymix refused the multi-value write)\n
+hifi.l0006	!! control %s read-back mismatch: wrote [%s], read [%s] (tinymix on this device may be writing every value into the same slot)\n
+hifi.l0007	!! control %s rollback write failed. Run hifi speaker auto, or reboot\n
+hifi.l0008	!! control %s had an untrustworthy value before the write; falling back to clearing it\n
+hifi.l0009	  !! skipping IIR: %s (rate %s, source %s)\n
+hifi.l0010	  !! skipping IIR: cannot set IIR0 Enable Band%s to Off\n
+hifi.l0011	  !! skipping IIR: Band%s multi-value write refused or mismatched on read-back (rolled back)\n
+hifi.l0012	  !! skipping IIR: coefficients written but enable failed, rolling back\n
+hifi.l0013	  -> hardware IIR high-pass active: %s Band%s at %s Hz, rate %s (source %s)\n
+hifi.l0014	     coefficients b0 b1 b2 a1 a2 = %s (Q30 fixed point, Q=%s)\n
+hifi.l0015	     route %s (enumerable on this device: %s)\n
+hifi.l0016	  -> IIR restore: no IIR0 Band%s control on this device, nothing to restore\n
+hifi.l0017	  -> IIR restore: Band%s is already 0 0 0 0 0, nothing to rewrite\n
+hifi.l0018	  -> IIR restore: IIR0 Enable Band%s=Off, Band%s=0 0 0 0 0 (back to factory)\n
+hifi.l0019	  !! IIR restore did not fully succeed. Reboot, or run hifi speaker auto again\n
+hifi.l0020	  -  control %s not found, skipping\n
+hifi.l0021	  -  %s (numid %s) is already %s, not lowering further (floor %s)\n
+hifi.l0022	  -  %s (numid %s) %s -> %s (attenuation index down = +%s dB, floor %s)\n
+hifi.l0023	  !! %s (numid %s) write failed, value left as it was\n
+hifi.l0024	  -  %s (numid %s) %s -> %s (back to factory)\n
+hifi.l0025	  !! %s (numid %s) restore failed, current value [%s]\n
+hifi.l0026	  The boot stage timed out on a previous boot, or audioserver rejected the patch, so this mount was skipped automatically.\n
+hifi.l0027	  late_start (service.sh) restores it once audioserver is confirmed healthy.\n
+hifi.l0028	  The first boot after install or upgrade only prepares the patch without mounting (P0-3). It takes effect after a reboot.\n
+hifi.l0029	  Boot safety net armed: post-fs-data self-times out at 8s, and an unhealthy audioserver triggers an automatic unmount.\n
+hifi.l0030	  Recover with: hifi set enabled 1 && hifi apply   (turn it back on and remount at once; the consecutive-failure count clears after a successful apply)\n
+hifi.l0031	Speaker loudness, loud tier: SPK_RATE=auto SPK_BITS=24 SPK_LOUD=%1
+hifi.l0032	  How it works: cut the sub-bass the speaker cannot reproduce, which frees diaphragm travel so the TFA DSP limiter
+hifi.l0033	        is no longer tripped by inaudible low frequencies and the mid and high band comes through louder for no extra power.
+hifi.l0034	  PA gain is left alone: the TFA9874's G_DEFAULT already equals the maximum G_6_DB stage in firmware,
+hifi.l0035	        and acoustic measurement put the +6 dB tier under 0.5 dB away from factory, so there is no physical headroom.
+hifi.l0036	  !! skipping hardware IIR: the coefficients this device's awk produced do not match the reference table
+hifi.l0037	     reference for 48k = %1
+hifi.l0038	  -> hardware IIR high-pass skipped: %1
+hifi.l0039	  -> SPK_LOUD=2: the digital front-end attenuation index may be pushed down to %1
+hifi.l0040	  -> SPK_LOUD=%1: digital front-end stays at the factory %2 (run hifi set speloud 2 first to allow %3)
+hifi.l0041	  -> undo: hifi speaker auto (IIR off and cleared, digital volume back to %1)
+hifi.l0042	Speaker best-practice flat tier: SPK_RATE=44100 SPK_BITS=24 (MIXER_RATE stays at %1)
+hifi.l0043	  If your library is mostly 48k, use: hifi set spk 48000 && hifi apply
+hifi.l0044	Speaker experimental hires tier: SPK_RATE=192000 SPK_BITS=32 (MIXER_RATE stays at %1)
+hifi.l0045	  For high-end devices and HiRes speakers. If the speaker goes silent, run: hifi speaker auto
+hifi.l0046	Speaker back to the auto tier: SPK_RATE=auto SPK_BITS=16 SPK_LOUD=0 (factory behaviour)
+hifi.l0047	iir high-pass: available   Band%s enable=%s  coefficients=[%s]\n
+hifi.l0048	              route %s (enumerable sources: %s)\n
+hifi.l0049	iir high-pass: unavailable or not connected -- %s\n
+hifi.l0050	probe192.sh not found under %1/bin -- vendor DSP state unavailable
+hifi.l0051	  loud   : maximum speaker loudness -- a hardware IIR high-pass (160Hz, Q=0.7071) removes the sub-bass
+hifi.l0052	           the speaker cannot produce, freeing diaphragm travel; SPK_LOUD=2 also pushes digital volume to 72
+hifi.l0053	           (attenuation index, smaller = louder). PA gain is untouched: firmware is already at maximum.
+hifi.l0054	  flat   : SPK_RATE=44100 SPK_BITS=24 -- no resampling for a 44.1k library (recommended)
+hifi.l0055	  hires  : SPK_RATE=192000 SPK_BITS=32 -- high-end devices and HiRes speakers, experimental
+hifi.l0056	  auto   : SPK_RATE=auto SPK_BITS=16 SPK_LOUD=0 -- 100% factory behaviour
+hifi.l0057	           (IIR0 Enable Band1=Off, Band1=0 0 0 0 0, digital volume back to 84)
+hifi.l0058	  status : current speaker tiers, IIR availability, and this device's vendor DSP check
+hifi.l0059	Smart PA: not recognised (send hifi adapt to help add support)\n
+hifi.l0060	  send hifi adapt to help add a mapping for this device
+hifi.l0061	No TFA smart PA on this device, or the control numbers differ. Feature unavailable\n
+hifi.l0062	  multi-chip stereo (%s instances, written as an equal-value link)\n
+hifi.l0063	  %s RX1  : volume %s (about +%s dB, estimated)%s <- control %s\n
+hifi.l0064	  %s RX0  : volume %s (about +%s dB, estimated)%s <- control %s\n
+hifi.l0065	  %s RX1  : not present on this device (mono layout)\n
+hifi.l0066	  %s vi        : %s%s <- control %s%s\n
+hifi.l0067	  boost             : firmware-managed on WSA, no manual boost
+hifi.l0068	  protection algo   : enabled (built into the DSP, cannot be disabled)
+hifi.l0069	  boost             : firmware-managed on WSA, no manual boost
+hifi.l0070	  protection algo   : enabled (built into the DSP, cannot be disabled)
+hifi.l0071	!! control %s write failed (tinymix returned non-zero)\n
+hifi.l0072	!! control %s needs an integer in 0..%s, got %r\n
+hifi.l0073	!! control %s write failed (tinymix returned non-zero)\n
+hifi.l0074	!! control %s read back a non-integer after the write: %s\n
+hifi.l0075	%1
+hifi.l0076	!! control %s read-back mismatch after the write: %s\n
+hifi.l0077	!! WSA gain write failed (instance %s RX0 control %s mismatched or refused)\n
+hifi.l0078	!! WSA gain write failed (instance %s RX1 control %s mismatched or refused)\n
+hifi.l0079	WSA loudspeaker gain: all %s instances at volume %s (tier %s, about +%s dB, estimated, equal-value link)\n
+hifi.l0080	WSA loudspeaker gain: RX0 and RX1 volume = %s (tier %s, about +%s dB, estimated)\n
+hifi.l0081	WSA loudspeaker gain: RX0 volume = %s (tier %s, about +%s dB, estimated)\n
+hifi.l0082	!! WSA VI write failed (instance %s control %s mismatched or refused)\n
+hifi.l0083	!! WSA VI write failed (instance %s control %s mismatched or refused)\n
+hifi.l0084	WSA VI feedback: set to %s (On/Off)\n
+hifi.l0085	!! This PA backend (%s) is not open for adjustment yet: tiers are unmapped, and the module never writes unknown controls.\n
+hifi.l0086	   Run hifi adapt and send section [8] to the maintainer to help add the mapping.\n
+hifi.l0087	!! PA_GAIN write failed (no TFA smart PA on this device?). Speaker gain left at its current value\n
+hifi.l0088	!! PA_BOOST write failed (no TFA smart PA on this device?). Boost left at its current value\n
+hifi.l0089	!! PA_GAIN write failed (no WSA smart PA on this device?). Speaker gain left at its current value\n
+hifi.l0090	!! This device's PA (WSA884x) has no manual boost control; PA_BOOST is firmware-managed, skipping\n
+hifi.l0091	wrote %s\n
+hifi.l0092	  db status     the path that changes real loudness in dB: detects which one this device has and reports the current values
+hifi.l0093	  db on         enable it (ACF devices write the firmware base and mount, reboot needed; digital devices start the service, takes effect at once)
+hifi.l0094	  db off        turn it off, back to factory (ACF unmounts, restores on reboot; digital stops the service)
+hifi.l0095	  db att <lm>   ACF only: set one side's scene0 attenuation (16..80, smaller is louder; lm=top|bottom|both)
+hifi.l0096	  db gain <dB>  digital only: set the per-channel inputGain (0..36)
+hifi.l0097	  db set <k> <v> digital only: balance, trimL, trimR, limiter, lim_ratio ... vcomp_margin
+hifi.l0098	  db mute       digital only: deterministic mute (three stages combined, proves the effect chain is live)
+hifi.l0099	  db ab         digital only: toggle the bypass to hear the difference
+hifi.l0100	  db reset      both sides back to factory
+hifi.l0101	  status        full smart PA state (read-only, detects TFA, WSA and other backends)
+hifi.l0102	  scan          write a state snapshot to %1 for the WebUI to poll
+hifi.l0103	  gain <0..6>   loudspeaker PA gain tier (TFA: dB tier on control 23; WSA: RX volume 84-2N; 0 = factory;
+hifi.l0104	                an unmapped backend is read-only and takes no writes)
+hifi.l0105	  boost <1|2>   boost ceiling tier (TFA only; firmware-managed on WSA; read-only when unmapped)
+hifi.l0106	  vi <on|off>   VI voltage and current readback (TFA: 316+317; WSA: AIF_VI Mixer)
+hifi.l0107	ACF: no decodable aw882xx_acf.bin on this device (not an Awinic ACF model)\n
+hifi.l0108	ACF file     : %s  (%s bytes, magic ok)\n
+hifi.l0109	top scene0   : attenuation %s  (byte @%s)\n
+hifi.l0110	bottom scene0: attenuation %s  (byte @%s)\n
+hifi.l0111	writable band: %s..%s (smaller is louder; below %s trips BOP/OCP protection and the speaker gets quieter, not louder)\n
+hifi.l0112	current state: a custom ACF is mounted (the driver writes the whole table into the chip on reboot)\n
+hifi.l0113	current state: factory ACF in use\n
+hifi.l0114	\nNote: the ACF is written into the chip once, inside aw882xx_start_pa. Changing the file at runtime has no effect until a reboot.\n
+hifi.l0115	!! A custom ACF is already mounted, so it cannot be used as the factory baseline. Run hifi pa db reset and reboot first\n
+hifi.l0116	!! cannot archive the factory ACF\n
+hifi.l0117	!! self-check failed: length %s != %s\n
+hifi.l0118	!! self-check failed: the magic changed\n
+hifi.l0119	!! self-check failed: the archived baseline does not match this device's actual blob at @%s\n
+hifi.l0120	   The archive may be polluted by a vendor OTA or an older build. Run hifi pa db reset to clear the generated files, then retry\n
+hifi.l0121	!! self-check failed: out-of-bounds change at @%s (only %s allowed, checked against %s)\n
+hifi.l0122	mounted: %s -> %s\n
+hifi.l0123	A reboot is required for this to take effect (the driver writes the whole table into the chip once, in start_pa)\n
+hifi.l0124	!! bind mount failed. /odm may be read-only erofs, which needs root and the global mount namespace\n
+hifi.l0125	Digital loudness service already running (pid %s)\n
+hifi.l0126	!! missing %s (this install does not carry the digital service)\n
+hifi.l0127	Digital loudness service started (pid %s)\n
+hifi.l0128	!! start failed, log %s:\n
+hifi.l0129	digital path : 
+hifi.l0130	  (not initialised yet; hifi pa db on writes the defaults)\n
+hifi.l0131	\nrecent log:\n
+hifi.l0132	write failed\n
+hifi.l0133	No usable real-loudness path on this device:\n
+hifi.l0134	  - no aw882xx_acf.bin (not an Awinic ACF model), and\n
+hifi.l0135	  - no bundled digital service (bin/dbboost.dex)\n
+hifi.l0136	\nThis is not a fault. hifi pa gain only changes electrical parameters; raising real loudness is a separate path.\n
+hifi.l0137	=== Real loudness (dB) path ===\n
+hifi.l0138	path         : ACF firmware baseline (Awinic AW882xx)\n
+hifi.l0139	why this one : this device has aw882xx_acf.bin. The low 10 bits of reg 0x05 are an attenuation,
+hifi.l0140	               the base comes from the ACF, and the mixer can only add to it, so editing the ACF
+hifi.l0141	               is the only way to raise the actual ceiling.\n
+hifi.l0142	\ncommands: hifi pa db on            (write the suggested values below and mount)\n
+hifi.l0143	          hifi pa db att both 32   (set both sides' scene0 attenuation to 32)\n
+hifi.l0144	          hifi pa db off           (unmount; back to factory after a reboot)\n
+hifi.l0145	path         : digital inputGain (DynamicsProcessing)\n
+hifi.l0146	why this one : no ACF on this device. MediaTek's HW Gain and ADDA_DL are not in the speaker path
+hifi.l0147	               (I2S3 feeds the PA directly), and the volume curve is already at 0 dB, so the only
+hifi.l0148	               lever left is the per-channel gain in the audio effect chain, live and reversible.\n
+hifi.l0149	state        : running (pid %s)\n
+hifi.l0150	state        : not running; run hifi pa db on to start it\n
+hifi.l0151	factory      : top %s / bottom %s\n
+hifi.l0152	suggested    : top %s / bottom %s (bottom down %s steps)\n
+hifi.l0153	self-check   : length %s, magic ok, only @%s and @%s changed\n
+hifi.l0154	\nAfter rebooting, read reg 0x05 back from the chip with hifi pa db status to confirm.\n
+hifi.l0155	To undo: hifi pa db off, then reboot.\n
+hifi.l0156	\nTakes effect at once, no reboot. The defaults come from measurement (28 dB, limiter -0.5, 10:1).\n
+hifi.l0157	Note: this path affects the speaker only. Switching to headphones, USB or Bluetooth detaches it automatically.\n
+hifi.l0158	Custom ACF unmounted: %s\n
+hifi.l0159	After a reboot the driver reads the factory blob again (the chip keeps the old values until then).\n
+hifi.l0160	No custom ACF is mounted right now; this is factory.\n
+hifi.l0161	Generated files cleared.\n
+hifi.l0162	Digital service stopped. The effect chain is detached and the sound is back to factory.\n
+hifi.l0163	(Your values are kept; the next hifi pa db on reuses them.)\n
+hifi.l0164	att applies to ACF devices only. This device uses the digital path, so use: hifi pa db gain <dB>\n
+hifi.l0165	!! The attenuation must be in %s..%s (smaller is louder; below %s trips protection and the speaker gets quieter)\n
+hifi.l0166	target       : top %s / bottom %s\n
+hifi.l0167	triple self-check passed (length, magic, out-of-bounds)\n
+hifi.l0168	gain applies to the digital path only. This device uses the ACF path, so use: hifi pa db att <lm> <16..80>\n
+hifi.l0169	set applies to the digital path only. This device uses the ACF path, which has one adjustable value (see hifi pa db att)\n
+hifi.l0170	Mute marker written. Three stages combined (threshold, postGain, inputGain) measured completely silent.\n
+hifi.l0171	Undo: rm -f %s/mute (or hifi pa db off)\n
+hifi.l0172	A/B: bypass cleared, back to the tuned state\n
+hifi.l0173	A/B: bypassed, identical to leaving the feature off\n
+hifi.l0174	usage: hifi pa db <status|on|off|att|gain|set|reset|mute|ab>\n
+hifi.l0175	Smart PA: not recognised (send hifi adapt to help add support)\n
+hifi.l0176	Loudspeaker PA gain back to factory
+hifi.l0177	Note: earpiece gain is unaffected by this command. More gain means more distortion; if you hear break-up, run hifi pa gain reset at once\n
+hifi.l0178	!! write failed: the smart PA control refused the write, feature unavailable\n
+hifi.l0179	!! write failed: no TFA smart PA on this device, or the control numbers differ. Feature unavailable\n
+hifi.l0180	VI readback enabled, data port /dev/tfa_rw (parse the DSP frames yourself as root)\n
+hifi.l0181	VI readback disabled\n
+hifi.l0182	!! write failed: no TFA smart PA on this device, or the control numbers differ. Feature unavailable\n
+hifi.l0183	Smart PA: not recognised (send hifi adapt to help add support)\n
+hifi.l0184	This device's PA (WSA884x) has no manual boost control; firmware-managed
+hifi.l0185	Restore boost ceiling to the factory maximum, MAX_STATE_2
+hifi.l0186	!! Warning: raising PA gain increases speaker power and can damage the diaphragm, cause distortion or break hardware. Start at the lowest tier and listen
+hifi.l0187	boost 1 = stepped down for power saving, clips earlier (cheaper, not more faithful); 2 = factory maximum
+hifi.l0188	!! write failed: no TFA smart PA on this device, or the control numbers differ. Feature unavailable\n
+hifi.l0189	Smart PA: not recognised (send hifi adapt to help add support)\n
+hifi.l0190	Enable WSA VI voltage and current readback (AIF_VI Mixer) for advanced users
+hifi.l0191	Enable VI voltage and current readback (controls 316+317) for advanced users with third-party tools
+hifi.l0192	!! Refused: ALGO_STATUS, Mute, Stop, Calibration and profile switching are the speaker's safety line. This module never offers them\n
+hifi.l1001	run: hifi speaker auto   (0 = leave alone: IIR high-pass off and digital volume back to factory)\n
+hifi.l1002	run: hifi speaker loud   (writes immediately; %s)\n
+hifi.l1003	384 kHz full-fat mode - CX31993 or any dongle that does 384k (32-bit)
+hifi.l1004	192 kHz master tier - for devices capped at 192k (24-bit)
+hifi.l1005	96 kHz high-resolution tier - 96k/24-bit
+hifi.l1006	44.1 kHz global alignment - removes system resampling for a mostly 44.1k library
+hifi.l1007	192 kHz global mixer - mixer raised to 192k so 44.1k and 48k sources upsample by an integer factor (32-bit)
+hifi.l1008	384 kHz global mixer - mixer pushed to 384k (heaviest on SoC and USB bandwidth; high-end devices only)
+hifi.l1009	FAIL:non-numeric sample rate [%s]
+hifi.l1010	!! control %s still mismatched after rollback: currently [%s]\n
+hifi.l1011	!! control %s could not be cleared either. Reboot the device\n
+hifi.l1012	IIR0 INP0..INP3 MUX are all ZERO (no playback source connected at factory)
+hifi.l1013	  !! skipping IIR: the 48k coefficients do not match the reference table (%s)\n
+hifi.l1014	  !! skipping IIR: the 44.1k coefficients do not match the reference table (%s)\n
+hifi.l1015	  !! illegal digital volume floor: %s\n
+hifi.l1016	  -  control %s (numid %s) read back a non-integer [%s], skipping\n
+hifi.l1017	bootfail.count: %s (consecutive unhealthy boots; auto-start disables itself at 2)\n
+hifi.l1018	!! Warning: raising PA gain increases speaker power and can damage the diaphragm, cause distortion or break hardware. Start at the lowest tier and listen
+hifi.l1019	 (factory)
+hifi.l1020	 (factory)
+hifi.l1021	 (factory)
+hifi.l1022	 (factory)
+hifi.l1023	 (factory)
+hifi.l1024	 (factory)
+hifi.l1025	 (factory)
+hifi.l1026	WSA instance %s (control %s) has no read-back. Feature unavailable\n
+hifi.l1027	!! control %s read-back mismatch after the write: %s\n
+hifi.l1028	!! this device's WSA has no VI feedback control\n
+hifi.l1029	!! PA backend (%s) does not accept writes yet. PA_GAIN and PA_BOOST were skipped; nothing was persisted and no control was touched\n
+hifi.l1030	mount source : %s\n
+hifi.l1031	!! byte write failed at @%s\n
+hifi.l1032	running (pid %s)\n
+hifi.l1033	not running\n
+hifi.l1034	  (bypassed: the off marker is present)\n
+hifi.l1035	  (mute test active: the mute marker is present)\n
+hifi.l1036	gain needs a number in dB\n
+hifi.l1037	gain must be in 0..36 dB (40 dB measured clean, but this layer only recovers the factory headroom)\n
+hifi.l1038	%s needs a number in dB, negative allowed\n
+hifi.l1039	%s must be in -24..24 dB\n
+hifi.l1040	limiter needs a dB value, or -99 to disable\n
+hifi.l1041	vcomp takes 0 or 1 only\n
+hifi.l1042	vcomp_margin needs a dB value\n
+hifi.l1043	%s needs a number\n
+hifi.l1044	unknown digital-path parameter: %s\n
+hifi.l1045	(service not running; run hifi pa db on to start it)\n
+hifi.l1046	!! generation failed\n
+hifi.l1047	usage: hifi pa db att <top|bottom|both> <16..80>\n
+hifi.l1048	the side must be top, bottom or both\n
+hifi.l1049	mute applies to the digital path only\n
+hifi.l1050	ab applies to the digital path only\n
+hifi.l1051	(service not running; run hifi pa db on to start it)\n
+hifi.l2001	lang = %1
+hifi.l2002	lang must be en, zh or auto\n
+hifi.l2003	set lang needs en, zh or auto (auto follows the system locale)
+hifi.l2004	Interface language: %1
+hifi.l2010	Auto-detect: %1\n  reported capability : up to %2 Hz / %3\n  configured         : ceiling %4 Hz / bit depth %5 bit / mixer 48000 Hz\n  (the tier is the largest one that does not exceed what the decoder reports; the bit depth is the highest it supports)
+hifi.l2011	\n  note: the decoder reports %1 Hz, above this module's highest tier of %2 Hz; configured at %3 Hz.
+hifi.l2013	no IIR0 Enable Band%1 or IIR0 Band%1 control in this device's tinymix (not a Qualcomm IIR architecture)
+hifi.l2014	; sources enumerable on this device: %1 -- connect the playback path to the IIR first
+probe.l5001	Layer 2: did the module write the ceilings in
+probe.l5002	config (config.conf) : mixer %s Hz / ceiling %s Hz / bit depth %s bit\n
+probe.l5003	port
+probe.l5004	max rate
+probe.l5005	at ceiling?
+probe.l5006	\nbit depths of the dongle and headphone ports (comments stripped, only what is live):\n
+probe.l5007	  %-22s formats: %-46s max %s bit\n
+probe.l5008	  ->  %-19s config.conf unreadable, skipping the expectation check\n
+probe.l5009	  ->  %-19s no bit-depth profile in this port (common on an empty mixPort shell, see the 1b note)\n
+probe.l5010	  ->  %-19s already at the BIT_DEPTH=%s ceiling  OK\n
+probe.l5011	  ->  %-19s only %sbit, below the configured %sbit ceiling (the source or app asked for less, or the tier did not take effect)\n
+probe.l5012	skipped\n
+probe.l5013	Layer 3: did the audio service read it
+probe.l5014	dumpsys produced no output (or SELinux blocked it)\n
+probe.l5015	dump size : %s lines (written to %s for analysis, deleted when the script exits)\n
+probe.l5016	available output devices
+probe.l5017	  ---- USB output found ----
+probe.l5018	exclusive
+probe.l5019	speaker tier check : expected rate=%s bit ceiling=%sbit\n
+probe.l5020	chain layer : D1 -- the kernel exposes no pcm directory, so /proc cannot be used here; rely on 5b and 5c\n
+probe.l5021	chain layer : D2 -- no stream on ALSA: playback was paused, or the player's own driver holds the device (4b, 5c)\n
+probe.l5022	chain layer : D3 -- a PCM stream is running; see the rate, format and owner of each stream in section 5\n
+probe.l5023	chain layer : unresolved\n
+probe.l5024	USB side : the dongle is held by usbfs, so the player's own USB driver has it exclusively\n
+probe.l5025	         audio goes straight to the DAC with no mixing, and this module is not in that path; the active outputs dumpsys reports there are stale routes, ignore them\n
+probe.l5026	USB side : an active output goes out the [direct %s] path, so the module is in the chain (the 5b text is the evidence)\n
+probe.l5027	USB side : an active output goes out the [vendor HiFi port], negotiated from the DAC's reported capability (see 5c)\n
+probe.l5028	USB side : an active output goes out the [mixing path], so bit depth follows what the app requested (see 5c)\n
+probe.l5029	USB side : there is an active USB output, but the port name is not recognised (see the 5b text)\n
+probe.l5030	USB side : section 5 sees a stream but dumpsys shows no active USB output; trust section 5\n
+probe.l5031	USB side : no dongle attached -- section 5b found %s active outputs on the built-in speaker, earpiece or wired headphone (speaker %s / earpiece %s / wired %s / media streams started %s)\n
+probe.l5032	USB side : nothing is playing (speaker, earpiece, wired headphone and USB DAC are all silent)\n
+probe.l5033	belongs to : the player's own USB driver holds it exclusively (usbfs x%s) -- the exclusive-USB mode, module not in the path\n
+probe.l5034	belongs to : %s out the %s channel at %s, %s Hz -- the chain is unambiguous\n
+probe.l5035	belongs to : an active USB output exists but the client is not recognised (see the 5b client block)\n
+probe.l5036	belongs to : the Android audio stack (audioserver), so this module is in the path\n
+probe.l5037	belongs to : apparently the app's own USB driver, so this module is not involved\n
+probe.l5038	belongs to : a PCM stream is running, details in section 5\n
+probe.l5039	belongs to : the built-in speaker, earpiece or wired headphone is playing (%s media streams started) -- the module's USB side is idle because there is no dongle to act on, which is normal\n
+probe.l5040	belongs to : nothing is playing -- start a track or plug in a dongle, then run this check again\n
+probe.l5041	\n---- 6 DSP bit-width enforcement (SPK_DSP_BITS -> persist.vendor.audio_hal.dsp_bit_width_enforce_mode) ----\n
+probe.l5042	config wants : SPK_DSP_BITS=%s
+probe.l5043	 (16 = off; apply injects no property)\n
+probe.l5044	 (apply runs setprop %s)\n
+probe.l5045	live property : %s\n
+probe.l5046	verdict       : %s\n
+probe.l5047	  next step   : %s\n
+probe.l5048	  service side: service.sh tops it up once, idempotently, on the branch where audioserver is healthy\n
+probe.l5049	              (for the case where the HAL starts before late_start and reads nothing on first boot)\n
+probe.l5050	              persist.vendor.audio_hal.dsp_bit_width_enforce_mode for it to take effect;\n
+probe.l5051	              if the HAL does not read it (most AOSP HALs and some vendor ones do not), this item has no audible effect\n
+probe.l5052	              and the module cannot force it from outside. The real bit width is whatever section 5 negotiated.\n
+probe.l5053	\n---- 7 P0 boot safety net (v2.0.0, guarding against a stuck boot; state dir %s) ----\n
+probe.l5054	  meaning   : on the previous boot, the post-fs-data stage did not return within 8s, so post-fs-data.sh recorded\n              boot_degraded and skipped this mount to keep a usable phone (P0-1). On the next boot,\n              service.sh clears the mark and restores the mount once audioserver is healthy.\n
+probe.l5055	  meaning   : the first boot after install or upgrade only scans and generates the patch without mounting (P0-3), so\n              "not mounted" in this report is by design, not a fault. One reboot activates it.\n
+probe.l5056	  meaning   : the boot stage completed as expected; the safety net was not triggered.\n
+probe.l5057	marks       : boot_degraded  %s\n
+probe.l5058	breaker     : bootfail.count %s\n
+probe.l5059	              BOOTFAIL-CIRCUIT-BREAK appears %s times in last.log (history, not necessarily the current state)\n
+probe.l5060	recovery    : %s\n
+probe.l5061	  note      : bootmode and the breaker count come from the module state directory; whether the net is really running\n
+probe.l5062	              is answered by the boot verify line above. No record means service.sh never ran, which is not the same as working.\n
+probe.l5063	  aside     : this item is unrelated to the audio verdict: degraded and discover-only are the net protecting itself\n
+probe.l5064	              by design, and they do not change what sections 1 to 5 said about rate and bit depth.\n
+probe.l5065	\nnext: run this command again while playing, and read summary item 4:\n
+probe.l5066	        with exclusive mode off, a module-active, direct or HiFi-channel verdict means the module is intercepting normally;\n
+probe.l5067	        a usbfs verdict means exclusive mode is on (app talks to the DAC directly, module outside the path, which is normal);\n
+probe.l5068	        a no-dongle verdict means the built-in speaker or earpiece is playing (also normal);\n
+probe.l5069	        for anything odd, paste the whole troubleshooting detail back and it can be traced further.\n
+probe.l5070	Device adaptation info (send this block when a device is unsupported or nothing works)
+probe.l5071	device      : %s (%s)\n
+probe.l5072	platform    : %s %s\n
+probe.l5073	system      : SDK %s  %s\n
+probe.l5074	    + an active output goes out the [direct %s] path to the dongle, so the module's policy is in the chain.\n
+probe.l5075	      bit depth and rate are in the D3 detail (when a stream runs) or in the negotiated format of the output record.\n
+probe.l5076	    + an active output goes out the [vendor HiFi port] to the dongle. That is the dedicated output the vendor\n
+probe.l5077	      opened for high-resolution AudioTrack, with capability negotiated from what the DAC reports. The AUDIO_FORMAT\n
+probe.l5078	      and rate in the output record are what really reaches the dongle (for example 24_BIT_PACKED; 96000 = 24bit/96k).\n
+probe.l5079	    ^ an active output goes out the [mixing path %s] to the dongle:\n
+probe.l5080	      on the mixing path, bit depth and rate are decided by the app's own AudioTrack request, so\n
+probe.l5081	      an app asking for 16bit/48k gets exactly 16bit/48k. The module cannot change that.\n
+probe.l5082	    ? a USB output exists but the port name is not recognisable; read the format line in the 5b text.\n
+probe.l5083	    x nothing is routed to the dongle right now:\n
+probe.l5084	      the target app has playback activity, but no output is routed to USB. It may be going to the\n
+probe.l5085	      speaker or Bluetooth, or an exclusive request failed and fell back to the built-in path.\n
+probe.l5086	      no app was playing to the dongle at check time (paused or stopped?), so re-run this while playing.\n
+probe.l5087	   - app with exclusive mode OFF goes through the Android audio stack, and high-resolution requests leave\n
+probe.l5088	     by the direct or HiFi output, so the module is in the chain and can see and act on them. With exclusive\n
+probe.l5089	     mode ON the app's own usbfs driver talks to the DAC and the module is outside that path (not involved).\n
+probe.l5090	   - a player with no exclusive switch always uses the mixing path, where bit depth and rate follow its own\n
+probe.l5091	     request, and all the module can offer is mixer-rate alignment, which avoids resampling.\n
+probe.l5092	   - the bottleneck on a USB dongle is often bit depth rather than rate: the factory rate already reaches 192k\n
+probe.l5093	     while the depth stays at 16bit. The 24 and 32bit this module adds is where the gain is.\n
+probe.l5094	speaker
+probe.l5095	3.5mm headphone
+probe.l5096	earpiece
+probe.l5097	built-in device
+probe.l5098	Who is holding the dongle
+probe.l5099	  No process holds a /dev/bus/usb device node.\n
+probe.l5100	  For a cross-check, see section 4b: whether the kernel bound snd-usb-audio to the USB audio device.\n
+probe.l5101	Module and the policy files in effect
+probe.l5102	Which output ports were found
+probe.l5103	Layer 4: what the decoder says it can do (not what is running)
+probe.l5104	Chain layer: what is actually running right now
+probe.l5105	Who is holding the dongle
+probe.l5106	Verdict
+probe.l5107	Vendor effects state (turn off stacking such as Dolby first)
+probe.l5108	    - section 5 is closed all the way, but section 6 shows a third-party app holding /dev/bus/usb, so\n
+probe.l5109	      that app's own USB driver talks to the DAC directly, and this module is not involved.\n
+probe.l5110	Verdict
+probe.l5111	not mounted -- press apply first or reboot; the rest of the verdict does not stand
+probe.l5112	no XML audio policy found (Android 7 or earlier), module does not apply
+probe.l5113	no app is playing right now (or the track is paused); re-run this check during playback
+probe.l5114	exclusive USB mode is active: audio goes from the app's own driver straight to the DAC with no mixing, and this module neither takes part nor limits it
+probe.l5115	built-in output
+probe.l5116	a PCM stream is running (details in troubleshooting item 5)
+probe.l5117	an audio stream is running; specs are in section 5
+probe.l5118	built-in output
+probe.l5119	nothing is playing right now
+probe.l5120	nothing is playing: built-in speaker, earpiece, wired headphone and USB DAC are all silent. Plug in a dongle or start a track, then press check again
+probe.l5121	==================== Summary ====================
+probe.l5122	
+probe.l5123	HAL frame count unreadable (re-test during playback, or dumpsys is restricted)
+probe.l5124	not the AIDL dialect (HIDL or a file path), so a 44.1k mixer carries no clock-granularity risk
+probe.l5125	8 mixer health : mixer 44100 (MTK or HIDL dialect, clean end to end)
+probe.l5126	---- Troubleshooting detail (paste this whole block into an issue) ----
+probe.l5127	config layer : patch mounted (%s files)\n
+probe.l5128	config layer : patch is NOT mounted -- apply or reboot first, the rest of the verdict does not stand\n
+probe.l5129	ports   : USB[%s] WIRED[%s] DIRECT[%s] MIX[%s] SPK[%s]\n
+probe.l5130	
+probe.l5131	
+probe.l5132	 none)
+probe.l5133	 none)
+probe.l5134	 none)
+probe.l5135	speaker ports (read from the mounted policy files):\n
+probe.l5136	speaker tier check : expected rate=%s bit ceiling=%sbit\n
+probe.l5137	chain layer : D1 -- the kernel exposes no pcm directory, so /proc cannot be used; rely on 5b and 5c\n
+probe.l5138	chain layer : D2 -- no stream on ALSA: paused at check time, or the player's own driver holds it (4b, 5c)\n
+probe.l5139	chain layer : D3 -- a PCM stream is running; see the rate, format and owner of each stream in section 5\n
+probe.l5140	chain layer : unresolved\n
+probe.l5141	USB side : the dongle is held by usbfs, so the player's own USB driver has it exclusively\n
+probe.l5142	         audio reaches the DAC without mixing and this module is not in that path; the active outputs dumpsys shows there are stale routes, ignore them\n
+probe.l5143	USB side : an active output goes out the [direct %s] path, so the module is in the chain (the 5b text is the evidence)\n
+probe.l5144	USB side : an active output goes out the [vendor HiFi port], negotiated from the DAC's reported capability (see 5c)\n
+probe.l5145	USB side : an active output goes out the [mixing path], so bit depth follows the app's request (see 5c)\n
+probe.l5146	USB side : there is an active USB output but the port name is not recognised (see the 5b text)\n
+probe.l5147	USB side : section 5 sees a stream but dumpsys shows no active USB output; trust section 5\n
+probe.l5148	USB side : no dongle attached -- section 5b found %s active outputs on the built-in speaker, earpiece or wired headphone (speaker %s / earpiece %s / wired %s / media streams started %s)\n
+probe.l5149	USB side : nothing is playing (speaker, earpiece, wired headphone and USB DAC are all silent)\n
+probe.l5150	belongs to : the player's own USB driver holds it exclusively (usbfs x%s) -- exclusive-USB mode, module outside the path\n
+probe.l5151	belongs to : %s out the %s channel at %s, %s Hz -- the chain is unambiguous\n
+probe.l5152	belongs to : an active USB output exists but the client is not recognised (see the 5b client block)\n
+probe.l5153	belongs to : the Android audio stack (audioserver), so this module is in the path\n
+probe.l5154	belongs to : apparently the app's own USB driver, so this module is not involved\n
+probe.l5155	belongs to : a PCM stream is running, details in section 5\n
+probe.l5156	belongs to : the built-in speaker, earpiece or wired headphone is playing (%s media streams started) -- the module's USB side is idle because there is no dongle to act on, which is normal\n
+probe.l5157	belongs to : nothing is playing -- start a track or plug in a dongle, then run this check again\n
+probe.l5158	\n---- 6 DSP bit-width enforcement (SPK_DSP_BITS -> persist.vendor.audio_hal.dsp_bit_width_enforce_mode) ----\n
+probe.l5159	config wants : SPK_DSP_BITS=%s
+probe.l5160	 (16 = off; apply injects no property)\n
+probe.l5161	 (apply runs setprop %s)\n
+probe.l5162	live property : %s\n
+probe.l5163	verdict       : %s\n
+probe.l5164	  next step   : %s\n
+probe.l5165	  service side: service.sh tops it up once, idempotently, on the branch where audioserver is healthy\n
+probe.l5166	              (for the case where the HAL starts before late_start and reads nothing on first boot)\n
+probe.l5167	              persist.vendor.audio_hal.dsp_bit_width_enforce_mode for it to take effect;\n
+probe.l5168	              if the HAL does not read it (most AOSP HALs and some vendor ones do not), this item has no audible effect\n
+probe.l5169	              and the module cannot force it from outside. The real bit width is whatever section 5 negotiated.\n
+probe.l5170	\n---- 7 P0 boot safety net (v2.0.0, guarding against a stuck boot; state dir %s) ----\n
+probe.l5171	  meaning   : on the previous boot the post-fs-data stage did not return within 8s, so post-fs-data.sh recorded\n
+probe.l5172	  meaning   : the first boot after install or upgrade only scans and generates the patch without mounting (P0-3), so\n              "not mounted" in this report is by design, not a fault. One reboot activates it.\n
+probe.l5173	  meaning   : the boot stage completed as expected; the safety net was not triggered.\n
+probe.l5174	marks       : boot_degraded  %s\n
+probe.l5175	breaker     : bootfail.count %s\n
+probe.l5176	              BOOTFAIL-CIRCUIT-BREAK appears %s times in last.log (history, not necessarily the current state)\n
+probe.l5177	recovery    : %s\n
+probe.l5178	  note      : bootmode and the breaker count come from the module state directory; whether the net is really running\n
+probe.l5179	              is answered by the boot verify line above. No record means service.sh never ran, which is not the same as working.\n
+probe.l5180	  aside     : this item is unrelated to the audio verdict: degraded and discover-only are the net protecting itself\n
+probe.l5181	              by design and do not change what sections 1 to 5 said about rate and bit depth.\n
+probe.l5182	\nnext: run this command again while playing, and read summary item 4:\n
+probe.l5183	        with exclusive mode off, a module-active, direct or HiFi-channel verdict means the module is intercepting normally;\n
+probe.l5184	        a usbfs verdict means exclusive mode is on (app talks to the DAC directly, module outside the path, which is normal);\n
+probe.l5185	        a no-dongle verdict means the built-in speaker or earpiece is playing (also normal);\n
+probe.l5186	        for anything odd, paste the whole troubleshooting detail back and it can be traced further.\n
+probe.l5187	Device adaptation info (send this block when a device is unsupported or nothing works)
+probe.l5188	device      : %s (%s)\n
+probe.l5189	platform    : %s %s\n
+probe.l5190	system      : SDK %s  %s\n
+probe.l5191	\n--- 1 where the framework says it reads its config ---\n
+probe.l5192	  -> it is a file path, and the module patches that file first\n
+probe.l5193	  -> it is not a file path (an AIDL HAL carries its own policy, for example), so only the HAL library layer is available\n
+probe.l5194	  (unreadable: audioserver is not running, or dumpsys was refused)\n
+probe.l5195	\n--- 2 what the module's last scan concluded (each file, and why it was patched or skipped) ---\n
+probe.l5196	  (no scan report: the module may never have scanned successfully, or the state directory was cleared)\n
+probe.l5197	\n--- 3 policy and config files present on the device right now (independent of the module) ---\n
+probe.l5198	  --- dialect per file (decides the rewrite rules) ---\n
+probe.l5199	\n--- 4 the real path audio output takes in this system ---\n
+probe.l5200	  logical layer (the USB, WIRED and DIRECT ports in the policy, and which file each belongs to):\n
+probe.l5201	    (no policy file in effect)\n
+probe.l5202	  physical layer (the cards and PCM nodes the kernel exports to Android):\n
+probe.l5203	    %s does not exist (not exported by the kernel, cannot be read)\n
+probe.l5204	  framework side (the card number dumpsys binds the USB device to):\n
+probe.l5205	\n--- 5 USB HAL libraries (the target of layer two) ---\n
+probe.l5206	  (no libalsautils or libalsautilsv2 on this device -- layer two has no target and the module skips it, which is a normal result)\n
+probe.l5207	\n--- 6 policy baseline (the factory files the mounted content was generated from) ---\n
+probe.l5208	  (no archive: the module has not patched any file successfully yet)\n
+probe.l5209	\n--- please include this when reporting back ---\n
+probe.l5210	  1) this whole section 8, sub-blocks 1 to 6 included\n
+probe.l5211	  3) one line: model, system version, dongle model, and what happens (silent, stuck at 96k, or no reaction at all)\n
+probe.l5212	  to export it as a file, run this in the manager terminal:\n
+probe.l5213	  it writes /data/local/tmp/hifi_src_bypass_report.txt, which adb pull can fetch without root.\n
+probe.l5214	\n--- SmartPA detection (the physical ceiling of the speaker tier) ---\n
+probe.l5215	SmartPA: WSA881x (the WSA881x kernel driver hard-locks DAI to 48kHz/S16, so any SPK rate above 48k has no physical effect on this model)\n
+probe.l5216	SmartPA: %s (the digital layer handles high rates, but ADSP speaker processing usually tops out at 48k, so tiers above 48k add power draw without audible gain)\n
+probe.l5217	SmartPA: %s (third-party SmartPA: the on-chip DSP carries its own protection and EQ, so measure whether tiers above 48k help)\n
+probe.l5218	SmartPA: WSA family (exact model undetermined; measure the speaker tiers; evidence: %s)\n
+probe.l5219	SmartPA: not recognised (model unknown; measure the speaker tiers)\n
+probe.l5220	  evidence: %s\n
+probe.l5221	  (no kernel log, sysfs or vendor library clue; dmesg needs root, and without it there is less to go on)\n
+probe.l5222	\n--- PA mixer control snapshot (paste this back to help adapt a new device) ---\n
+probe.l5223	  -- hifi pa scan snapshot (%s) --\n
+probe.l5224	  (no %s snapshot: run hifi pa scan once to make this block complete)\n
+probe.l5225	  -- PA controls found in the tinymix dump (%s) --\n
+probe.l5226	  (no PA controls in the dump: this device's PA may not be exposed through the mixer)\n
+probe.l5227	  (tinymix unavailable: this block skipped)\n
+probe.l5228	\n--- USB offload check (whether ADSP bypasses the USB unlock) ---\n
+probe.l5229	! Qualcomm USB offload path detected: this module's USB HAL table unlock may not take part in the rate decision\n
+probe.l5230	  (ADSP drives USB directly). If a USB DAC still sticks at 96k, this is why, and the module has not failed.\n
+probe.l5231	No USB offload detected: this module's USB unlock path is clear.\n
+probe.l5232	  evidence: %s\n
+probe.l5233	Vendor effects state (turn off stacking such as Dolby first)
+probe.l5234	\n--- 1 system feature declarations (pm list features) ---\n
+probe.l5235	\n--- 3 Spatializer and spatial audio (dumpsys media.audio_policy) ---\n
+probe.l5236	\n--- 4 effect libraries declared in the policy XML ---\n
+probe.l5237	\n--- 5 verdict ---\n
+probe.l5238	  found %s vendor DSPs (%s), signalled by: %s.\n
+probe.l5239	  These DSPs process the speaker chain again (spatial audio, loudness compensation, EQ), and\n
+probe.l5240	  stacked on this module's zero-resampling and bit-depth work they do not necessarily sound better.\n
+probe.l5241	  Turning them off by hand is recommended; the module will not do it, this belongs in system settings:\n
+probe.l5242	    Settings, Sound and vibration, Audio effects / Dolby Atmos / Dirac, off\n
+probe.l5243	    or, for Spatializer only: adb shell settings put global spatializer_mode 0\n
+probe.l5244	  No vendor DSP found (clean): the chain carries no extra processing layer.\n
+probe.l5245	\n  Note: this only detects. The module never disables a vendor component for you.\n
+probe.l5246	  Even with everything off, a Dolby-style algorithm (virtual surround, loudness modelling) is\n
+probe.l5247	  locked behind a commercial licence and a system signature, so an open module cannot reproduce it.\n
+probe.l5248	  What this module does is keep the chain clean: no resampling and full bit depth, so the original\n  content reaches the speaker unchanged.\n
+probe.l5249	  Even with everything off, a Dolby-style algorithm (virtual surround, loudness modelling) is\n
+probe.l5250	  locked behind a commercial licence and a system signature, so an open module cannot reproduce it.\n
+probe.l5251	  What this module does is keep the chain clean: no resampling and full bit depth.\n
+probe.l5252	  locked behind a commercial licence and a system signature, so an open module cannot reproduce it.\n
+probe.l5253	  What this module does is keep the chain clean: no resampling and full bit depth.\n
+probe.l5254	Time : %s\n
+probe.l5255	Model : %s / %s   SDK %s\n
+probe.l5256	Kernel : %s\n
+probe.l5257	⚪ Disabled (expected 16 = no injection)
+probe.l5258	⚪ Disabled (expected 16 = no injection, property empty)
+probe.l5259	Stock ADSP bit width, the module does not touch it
+probe.l5260	hifi apply writes it; service.sh also sets it once more idempotently on the next healthy boot
+probe.l5261	The property is written; whether it is actually adopted is up to the ROM audio HAL (see below)
+probe.l5262	hifi apply resets it from the config; after changing the config, restart the audio HAL or reboot the phone for it to take effect
+probe.l5263	✅ normal: boot safety net ready (8s timeout self-protection + automatic uninstall when unhealthy)
+probe.l5264	⚠️ degraded: the 8s timeout self-protection triggered on the last boot (P0-1), this boot's mount was skipped
+probe.l5265	⚪ discover-only: first boot only prepares and does not mount (P0-3), effective after reboot
+probe.l5266	Yes: the first-boot prepare-only stage has completed
+probe.l5267	No: still in first-boot state, the patch was generated but is not mounted yet (one reboot makes it effective)
+probe.l5268	Yes (P0-1: the 8s timeout self-protection in the last boot's post-fs-data triggered, this boot's mount was skipped automatically)
+probe.l5269	No (the 8s timeout self-protection did not trigger on this boot)
+probe.l5270	No records / 0: no consecutive unhealthy boots (circuit breaker not triggered)
+probe.l5271	⚠️ last.log was read, but it holds no boot verify record: service.sh may never have reached that step
+probe.l5272	No action needed (auto-start on, circuit breaker not triggered)
+probe.l5273	Module and files currently in effect
+probe.l5274	  %-46s patch:%s  %s\n
+probe.l5275	Patch scope  : %s / %s policy files\n
+probe.l5276	Policy files : no XML audio policy found (this device may be Android 7 or earlier)\n
+probe.l5277	Module dir   : 
+probe.l5278	! Note       : the old module op13_hifi_src_bypass is still installed; two modules must not\n
+probe.l5279	               bind mount the same policy file. Uninstall one of them and reboot.\n
+probe.l5280	Which output ports were found
+probe.l5281	  skipped\n
+probe.l5282	\n  Legend: USB on the chain is USB, WIRED is 3.5mm/analog, DIR is app exclusive passthrough,\n
+probe.l5283	        MIX is the mixer path (mixer rate alignment acts here), SPK is speaker/earpiece.\n
+probe.l5284	Config layer: did the module write the caps in
+probe.l5285	Config(config.conf): mixer %s Hz / sample rate cap %s Hz / bit depth cap %s bit\n
+probe.l5286	Port
+probe.l5287	Max sample rate
+probe.l5288	At config cap?
+probe.l5289	\nBit depth of the dongle/headphone ports (comments removed, only what is really in effect):\n
+probe.l5290	  %-22s active: %-46s max %s bit\n
+probe.l5291	  ->  %-19s config.conf not readable, skipping the expectation comparison\n
+probe.l5292	  ->  %-19s no bit depth profile found in the port (common with empty mixPort shells, see the 1b note)\n
+probe.l5293	  ->  %-19s already at the BIT_DEPTH=%s cap  OK\n
+probe.l5294	  ->  %-19s only %sbit, below the configured %sbit cap (the source/app requested lower, or the tier did not take effect)\n
+probe.l5295	skipped\n
+probe.l5296	System layer: did the audio service read it
+probe.l5297	dumpsys returned no output (or SELinux blocked it)\n
+probe.l5298	Dump size : %s lines (written to %s for analysis, removed when the script ends)\n
+probe.l5299	Available output devices
+probe.l5300	Exclusive
+probe.l5301	Exclusive USB
+probe.l5302	Exclusive
+probe.l5303	Passthrough %s
+probe.l5304	Mixer %s
+probe.l5305	HiFi channel %s
+probe.l5306	USB output %s
+probe.l5307	  dumpsys returned no output\n
+probe.l5308	  Active output count (Global active count > 0): %s\n
+probe.l5309	  AudioTrack clients (who is playing, what format/sample rate it requested, uid resolved to package name):\n
+probe.l5310	  Active local speaker outputs : %s (speaker %s / earpiece %s / wired %s / media started streams %s)\n
+probe.l5311	  Outputs routed to USB (%s total, %s of them active; raw text):\n
+probe.l5312	    ⚠ usbfs has taken over the dongle (section 4b): this USB sound card is gone from the kernel,\n
+probe.l5313	\n  Reading: AUDIO_DEVICE_OUT_USB_HEADSET + the expected AUDIO_FORMAT/sample rate = chain is up;\n
+probe.l5314	        no USB output here at all = audio is not being sent to the dongle (or an app's own driver took it).\n
+probe.l5315	\n--- 5c. Chain verdict (per player) ---\n
+probe.l5316	  · playback activity detected for [%s] (%s): see the client section above for the format/sample rate it requested\n
+probe.l5317	  · no playback activity from common hi-res players was detected in this dump\n
+probe.l5318	\n  Chain verdict:\n
+probe.l5319	    ✓✓ the dongle's interface is taken over by usbfs (section 4b: %s entries): the player [holds it exclusively with its own USB driver].\n
+probe.l5320	      this is what "Exclusive USB output" in effect looks like: music goes through the app's own driver to the DAC without mixing,\n
+probe.l5321	      completely bypassing the Android audio stack: on this path the module [neither takes part nor sets limits].\n
+probe.l5322	      the active USB output in dumpsys right now is a ghost route (the kernel sound card is gone),\n
+probe.l5323	      whether it shows passthrough or mixer [does not count]; the real path is whatever this usbfs check says.\n
+probe.l5324	      to get back to the Android audio stack: turn the player's exclusive switch off, then unplug and replug the dongle once.\n
+probe.l5325	    ✓ an active output sends audio to the dongle via [passthrough %s]: the module policy is on the chain.\n
+probe.l5326	      bit depth/sample rate here comes from the D3 detail (when a stream exists) or from the negotiated format in the output record.\n
+probe.l5327	    ✓ an active output sends audio to the dongle via the [dedicated hifi output]: this is the dedicated output the vendor opened\n
+probe.l5328	      for hi-res AudioTrack, with capabilities reported and negotiated dynamically from the DAC. The AUDIO_FORMAT/sample rate in the output record\n
+probe.l5329	      is the spec actually delivered to the dongle (for example 24_BIT_PACKED; 96000 = 24bit/96k).\n
+probe.l5330	    ▲ an active output sends audio to the dongle via the [mixer path %s]:\n
+probe.l5331	      on the mixer path the bit depth and sample rate are decided by [the app's own AudioTrack request]:\n
+probe.l5332	      if the app asks for 16bit/48k it stays 16bit/48k, and that is not something the module can change.\n
+probe.l5333	    ? a USB output exists but the port name is not recognisable in the record; read the format lines in the raw 5b text.\n
+probe.l5334	    ✗ nothing is routed to the dongle right now:\n
+probe.l5335	      the target app has playback activity, but no output is routed to USB:\n
+probe.l5336	      it may be going to the speaker/Bluetooth, or it fell back to the built-in route after the exclusive request failed.\n
+probe.l5337	      no app was playing to the dongle during the check (paused/stopped?) → re-run while playing.\n
+probe.l5338	   · app [does not turn on] exclusive = the Android audio stack is used, hi-res requests go out via the passthrough/HiFi output:\n
+probe.l5339	     the module is on the chain and can identify and intervene. [Turning on] exclusive = the app's own usbfs driver connects to the DAC directly,\n
+probe.l5340	     and the module is off the chain (direct connection without mixing, unrelated to this module).\n
+probe.l5341	   · players without an exclusive switch always take the mixer path: bit depth/sample rate are decided by their own request,\n
+probe.l5342	     and all the module can give them is mixer rate alignment (no resampling).\n
+probe.l5343	   · the bottleneck on a USB dongle is often bit depth rather than sample rate: stock sample rate already reaches 192k,\n
+probe.l5344	     yet only 16bit is offered. The 24/32bit this module adds is the main gain.\n
+probe.l5345	Speaker
+probe.l5346	3.5mm headphone
+probe.l5347	Earpiece
+probe.l5348	Built-in device
+probe.l5349	Who is holding the dongle
+probe.l5350	  no process holds a /dev/bus/usb device node.\n
+probe.l5351	  for the cross-check see section 4b: whether the kernel bound snd-usb-audio to the USB audio device.\n
+probe.l5352	  Processes holding /dev/bus/usb:\n
+probe.l5353	(system USB daemon, normal)
+probe.l5354	(held by the audio stack -> the module is on the chain)
+probe.l5355	(third-party process -> most likely an app's own USB driver)
+probe.l5356	\n  Rules:\n
+probe.l5357	    · section 5 owner is audioserver and a rate is present -> the Android audio stack is used,\n
+probe.l5358	      and the module's caps [apply to it].\n
+probe.l5359	    · section 5 is closed throughout, but section 6 shows a third-party app holding /dev/bus/usb ->\n
+probe.l5360	      that app connects to the DAC directly with its own USB driver. In that case [this module is not involved].\n
+probe.l5361	Conclusion
+probe.l5362	❌ Not mounted: tap "Apply and take effect" or reboot first, the other verdicts do not stand
+probe.l5363	❌ No XML audio policy file found on this device (Android 7 or earlier), the module does not apply
+probe.l5364	No app is playing right now (or the track is paused): re-run this check while playing
+probe.l5365	ℹ️ "Exclusive USB output" in effect: music goes through the app's own driver straight to the DAC (no mixing), this module neither takes part nor sets limits
+probe.l5366	Built-in output
+probe.l5367	PCM streams are running (see item 5 in the diagnostics section)
+probe.l5368	✅ audio streams present, see the section 5 detail for specs
+probe.l5369	Built-in output
+probe.l5370	No audio is playing right now
+probe.l5371	ℹ️ no audio playback in the system: phone speaker, earpiece, wired headphone and USB DAC are all idle. Plug in the dongle or play a song, then tap "Start check"
+probe.l5372	==================== Quick view ====================
+probe.l5373	HAL frame count not readable (re-test while playing, or dumpsys is restricted)
+probe.l5374	Non-AIDL dialect (HIDL / file path), no clock granularity mismatch risk at 44.1k mixing
+probe.l5375	⑧ Mixer rate health : ✅ MIXER_RATE=44100 (MTK / HIDL dialect, whole chain clean)
+probe.l5376	---- Diagnostics detail (if you hit a problem, attach the whole block below to the issue) ----
+probe.l5377	Config layer : patch mounted (%s files)\n
+probe.l5378	Config layer : patch [not] mounted. Apply it or reboot first, the other verdicts do not stand\n
+probe.l5379	Ports  : USB[%s] WIRED[%s] DIRECT[%s] MIX[%s] SPK[%s]\n
+probe.l5380	Speaker ports (read from the mounted policy file):\n
+probe.l5381	Speaker tier check : expected sample rate=%s bit depth cap=%sbit\n
+probe.l5382	Chain layer : D1, this device's kernel does not export a pcm directory, the /proc observation channel is unavailable; rely on 5b/5c\n
+probe.l5383	Chain layer : D2, no stream on ALSA: it was paused during the check, or the player's own driver is exclusive (4b/5c)\n
+probe.l5384	Chain layer : D3, PCM streams are running, see the rate/format and owner of each stream in section 5\n
+probe.l5385	Chain layer : not determined\n
+probe.l5386	USB side : the dongle is taken over by usbfs → the player's own USB driver holds it exclusively\n
+probe.l5387	         music goes to the DAC without mixing, this module is not involved; the active output in dumpsys is a ghost route, do not go by it\n
+probe.l5388	USB side : an active output uses [passthrough %s] → the module is on the chain (the raw 5b text is the evidence)\n
+probe.l5389	USB side : an active output uses the [dedicated hifi output] → negotiated from the DAC's dynamic capabilities (see the 5c notes)\n
+probe.l5390	USB side : an active output uses the [mixer path] → bit depth is decided by the app's request (see the 5c notes)\n
+probe.l5391	USB side : there is an active output to USB, port name not recognised (see the raw 5b text)\n
+probe.l5392	USB side : section 5 has streams but dumpsys shows no active USB output. Go by section 5\n
+probe.l5393	USB side : the dongle is not connected. Section 5b found %s active outputs on the local speaker/earpiece/wired headphone (speaker %s / earpiece %s / wired %s / media started streams %s)\n
+probe.l5394	USB side : no audio playback in the system (speaker, earpiece, wired headphone and USB DAC are all idle)\n
+probe.l5395	Owner  : the player's own USB driver is exclusive (usbfs x%s), the "Exclusive USB output" on state, module off the chain\n
+probe.l5396	Owner  : %s via the %s channel outputs %s @ %s Hz, chain ownership is clear\n
+probe.l5397	Owner  : active USB output present, client not recognised (see the client section of 5b for details)\n
+probe.l5398	Owner  : Android audio stack (audioserver) -> this module is on the chain\n
+probe.l5399	Owner  : probably an app's own USB driver -> this module is not involved\n
+probe.l5400	Owner  : PCM streams are running, see section 5 for details\n
+probe.l5401	Owner  : the phone speaker/earpiece/wired headphone is playing (%s media started streams). The module is idle on the USB side (no dongle to work on), which is normal\n
+probe.l5402	Owner  : no audio playback in the system. Play a song or plug in the dongle, then run this check again\n
+probe.l5403	\n---- ⑥ DSP bit width enforcement (SPK_DSP_BITS → persist.vendor.audio_hal.dsp_bit_width_enforce_mode) ----\n
+probe.l5404	Config expected : SPK_DSP_BITS=%s
+probe.l5405	(16 = off, apply injects no property)\n
+probe.l5406	(apply runs setprop %s)\n
+probe.l5407	live property : %s\n
+probe.l5408	Verdict     : %s\n
+probe.l5409	  Next step : %s\n
+probe.l5410	  Service side : service.sh sets it once more idempotently from the config in the branch where audioserver is healthy\n
+probe.l5411	              (for the case where the HAL starts before late_start and the value is not readable on first boot)\n
+probe.l5412	              it only takes effect when the HAL reads persist.vendor.audio_hal.dsp_bit_width_enforce_mode;\n
+probe.l5413	              if the HAL does not read it (true for most AOSP and some vendor HALs) this item has no audible effect,\n
+probe.l5414	              and the module has no way to force it from outside. The real bit depth is whatever section 5 negotiated.\n
+probe.l5415	\n---- ⑦ P0 boot safety net (v2.0.0 boot-hang protection: state directory %s) ----\n
+probe.l5416	  Meaning   : on the last boot the boot stage in post-fs-data did not come back within 8s, so post-fs-data.sh recorded\n              boot_degraded and skipped this mount, keeping a usable phone first (P0-1).\n              On the next boot service.sh clears this flag and restores the mount after confirming audioserver is healthy.\n
+probe.l5417	  Meaning   : the first boot after install/upgrade only scans and generates the patch, it does not mount (P0-3), so at this moment\n              the "not mounted" in the report is intended behaviour, not a fault; one reboot makes it effective.\n
+probe.l5418	  Meaning   : the boot stage completed as expected and the safety net was not triggered.\n
+probe.l5419	Flag        : boot_degraded  %s\n
+probe.l5420	Breaker count : bootfail.count %s\n
+probe.l5421	              last.log contains %s BOOTFAIL-CIRCUIT-BREAK entries (historical record, not necessarily this boot's state)\n
+probe.l5422	Recovery    : %s\n
+probe.l5423	  Notes     : bootmode and the breaker count come from the module state directory; whether the safety net actually runs is answered\n
+probe.l5424	              by the boot verify record above: no record means service.sh never got there, which is not the same as being in effect.\n
+probe.l5425	  Remark    : this item is unrelated to the audio chain verdict: degraded / discover-only are the safety net protecting itself by design,\n
+probe.l5426	              and they do not change this section's ①..⑤ conclusions about sample rate and bit depth.\n
+probe.l5427	\nNext step : re-run this command while playing and look at quick view ④:\n
+probe.l5428	         with exclusive off, ✅ module in effect / ✓ passthrough / ✓ HiFi channel = the module is intervening normally on the chain;\n
+probe.l5429	         ℹ️ usbfs takeover = exclusive is on (the app connects to the DAC directly, module off the chain, which is normal);\n
+probe.l5430	         with no DAC plugged in, ℹ️ dongle not connected = the phone speaker/earpiece is playing (normal);\n
+probe.l5431	         if something looks wrong, send back the whole "Diagnostics detail" block and we can narrow it down.\n
+probe.l5432	Device adaptation info (send this block to the maintainer when changing device or when it does not work)
+probe.l5433	Device      : %s (%s)\n
+probe.l5434	Platform    : %s %s\n
+probe.l5435	System      : SDK %s  %s\n
+probe.l5436	\n--- ① which config the framework says it reads ---\n
+probe.l5437	  → it is a file path, the module patches it first\n
+probe.l5438	  → it is not a file path (for example an AIDL HAL = the policy ships with the HAL), then only the HAL library layer can help\n
+probe.l5439	  (unreadable: audioserver is not running or dumpsys was refused)\n
+probe.l5440	\n--- ② the module's last scan verdict (policy files + why each was patched or skipped) ---\n
+probe.l5441	  (no scan report: the module may never have scanned successfully, or the state directory was cleared)\n
+probe.l5442	\n--- ③ policy/config files actually present on this device (independent of the module's verdict) ---\n
+probe.l5443	  --- the dialect each file uses (decides the rewrite rules) ---\n
+probe.l5444	\n--- ④ the real path of audio output in the system ---\n
+probe.l5445	  Logical layer (the USB / WIRED / DIRECT output ports in the policy, and the files they belong to):\n
+probe.l5446	    (no policy file in effect)\n
+probe.l5447	  Physical layer (sound cards and PCM nodes the kernel exports to Android):\n
+probe.l5448	    %s does not exist (not exported by the kernel, not readable)\n
+probe.l5449	  Framework side (the sound card number the USB device is bound to in dumpsys):\n
+probe.l5450	\n--- ⑤ USB HAL library (the target of the second layer) ---\n
+probe.l5451	  (this device has no libalsautils{,v2}.so: nothing for the second layer, the module skips it, which is a normal result)\n
+probe.l5452	\n--- ⑥ policy baseline (what the module mounts is generated from these stock files) ---\n
+probe.l5453	  (no archive: the module has not successfully patched any file yet)\n
+probe.l5454	\n--- attach these when reporting back ---\n
+probe.l5455	  1) this whole section [8] (including ①②③④⑤⑥)\n
+probe.l5456	  3) one line: model / system version / dongle model / symptom (no sound, stuck at 96k, or no reaction at all)\n
+probe.l5457	  to export everything to a file in one go: run this in the manager terminal\n
+probe.l5458	  it writes to /data/local/tmp/hifi_src_bypass_report.txt, and you can adb pull it back without root.\n
+probe.l5459	\n--- SmartPA detection (the physical ceiling of the speaker tier) ---\n
+probe.l5460	SmartPA: WSA881x (the WSA881x kernel driver DAI is hard-locked to 48kHz/S16: SPK sample rate tiers above 48k are physically ineffective on this device)\n
+probe.l5461	SmartPA: %s (the digital layer supports higher rates, but ADSP speaker processing is usually ≤48k, so tiers above 48k give no audible gain and raise power use)\n
+probe.l5462	SmartPA: %s (third-party SmartPA: the on-chip DSP has its own protection/EQ, the gain of tiers above 48k depends on measurement)\n
+probe.l5463	SmartPA: WSA series (exact model undetermined, SPK tier effect depends on measurement; evidence: %s)\n
+probe.l5464	SmartPA: not identified (model unknown, SPK tier effect depends on measurement)\n
+probe.l5465	  Evidence: %s\n
+probe.l5466	  (no clues from the kernel log/sysfs/vendor libraries; dmesg needs root, so there is less information without root)\n
+probe.l5467	\n--- PA mixer control snapshot (for sending back: paste this section back to help adapt a new device) ---\n
+probe.l5468	  -- hifi pa scan snapshot (%s) --\n
+probe.l5469	  (no %s snapshot: run hifi pa scan once to make this section more complete)\n
+probe.l5470	  -- PA-related controls in the tinymix dump (%s) --\n
+probe.l5471	  (no PA-related controls in the dump: this device's PA may not be exposed through the mixer)\n
+probe.l5472	  (tinymix not available: this section is skipped)\n
+probe.l5473	\n--- USB offload detection (whether the USB unlock gets bypassed by the ADSP) ---\n
+probe.l5474	⚠ Qualcomm USB offload path detected: this module's USB HAL table unlock may not take part in the sample rate decision\n
+probe.l5475	  (the ADSP drives USB directly). If the USB DAC is still stuck at 96k, this is the reason, not a module failure.\n
+probe.l5476	No USB offload detected: this module's USB unlock path is normal.\n
+probe.l5477	  Evidence:%s\n
+probe.l5478	Vendor sound effect status (turn off overlays like Dolby first)
+probe.l5479	\n--- ① system feature declarations (pm list features) ---\n
+probe.l5480	\n--- ③ Spatializer / spatial audio (dumpsys media.audio_policy) ---\n
+probe.l5481	\n--- ④ effect libraries declared by the policy XML ---\n
+probe.l5482	\n--- ⑤ conclusion ---\n
+probe.l5483	  %s vendor DSPs detected (%s): the signal comes from: %s.\n
+probe.l5484	  these DSPs process the speaker chain again (spatial audio / loudness compensation / EQ),\n
+probe.l5485	  and stacked on this module's "zero resampling + bit depth fill" the result is not necessarily better.\n
+probe.l5486	  turning them off by hand is suggested (the module does not do it for you, this belongs in system settings):\n
+probe.l5487	    Settings → Sound & vibration → Sound effects / Dolby Atmos / Dirac → off\n
+probe.l5488	    or (Spatializer only): adb shell settings put global spatializer_mode 0\n
+probe.l5489	  no vendor DSP detected (clean): there is no extra processing layer on the chain.\n
+probe.l5490	\n  Note: the above is detection only, this module will not turn off any vendor component for you;\n
+probe.l5491	  even with everything off, the Dolby-like algorithms themselves (virtual surround / loudness models) are\n
+probe.l5492	  locked behind a commercial license and system signing, which is out of reach for an open source module; what this module does is\n
+probe.l5493	  keep the chain clean: zero resampling + bit depth fill, so the original content reaches the speaker as it is.\n
+web.l5000	HiFi SRC Bypass · universal USB audio passthrough and tuning console
+web.l5001	Every device · USB dongle and wired headphone high-resolution passthrough · zero-resampling console
+web.l5002	Reading…
+web.l5003	Core chain board
+web.l5004	Patch mount state
+web.l5005	Global mixer rate
+web.l5006	Passthrough ceiling
+web.l5007	Passthrough bit depth
+web.l5008	Full acoustic routing and system parameters
+web.l5009	HiFi channel rate
+web.l5010	Speaker rate
+web.l5011	Speaker bit depth
+web.l5012	DSP bit width force
+web.l5013	Audio service
+web.l5014	Device / SDK
+web.l5015	Active files
+web.l5016	HAL ceiling
+web.l5017	Active file list
+web.l5018	USB decoder (dongle)
+web.l5019	Detect again
+web.l5020	No USB audio device found. Plug in the dongle, then press Detect again.
+web.l5021	Presets
+web.l5022	Auto-detect
+web.l5023	Read the dongle's ceiling and configure to match (recommended)
+web.l5024	96 kHz high resolution
+web.l5025	High resolution
+web.l5026	384 kHz full-fat
+web.l5027	192 kHz master
+web.l5028	Master · 24bit/192k
+web.l5029	44.1 kHz global alignment
+web.l5030	Library mostly 44.1k
+web.l5031	192 kHz global mixer
+web.l5032	Mixer raised · integer upsample
+web.l5033	384 kHz global mixer
+web.l5034	Maximum · high-end devices
+web.l5035	One press does the set, the apply and the audio restart together. No per-field tuning.
+web.l5036	If you are unsure, use
+web.l5037	Auto-detect
+web.l5038	: it reads the ceiling the dongle reports and picks the highest tier that does not exceed it. Press it again after changing headphones or dongle.
+web.l5039	Passthrough settings (USB and wired)
+web.l5040	Global mixer rate
+web.l5041	System
+web.l5042	Mixer working rate
+web.l5043	: when it matches the source rate, AudioFlinger stops resampling and
+web.l5044	every app
+web.l5045	avoids SRC.
+web.l5046	How to choose
+web.l5047	: follow the majority rate of your library. For 44.1k pick
+web.l5048	44.1 kHz (recommended)
+web.l5049	. For a mostly 48k library keep 48 kHz (factory). 192 and 384 kHz are upsampling tiers for listening tests (
+web.l5050	experimental
+web.l5051	no resampling for a 44.1k library (recommended)
+web.l5052	factory default
+web.l5053	high-ratio upsample
+web.l5054	maximum · high-end devices
+web.l5055	Show how it beats factory, and when to use it
+web.l5056	Switching tiers
+web.l5057	rewrites the whole mixer port at the rate you pick
+web.l5058	 (the framework takes the maximum of the list, so adding one entry does nothing). No resampling requires
+web.l5059	mixer rate = source rate
+web.l5060	 Press Apply and it takes effect immediately.
+web.l5061	Beats factory
+web.l5062	: the factory mixer has only
+web.l5063	48k
+web.l5064	, so a 44.1k library goes through SRC every frame. Pinning the mixer to
+web.l5065	 puts every app's playback chain on
+web.l5066	zero resampling
+web.l5067	, the largest single gain this module offers.
+web.l5068	How
+web.l5069	: for music, choose 44.1k (press Apply and it switches at once,
+web.l5070	no reboot needed
+web.l5071	). On days you watch video, switch back to 48k, because 48k content such as video gets worse through the 147:160 non-integer resample. After switching, deep check section [3] shows the runtime ceiling at the value you pinned.
+web.l5072	Passthrough ceiling
+web.l5073	USB and wired
+web.l5074	DIRECT passthrough path
+web.l5075	The highest sample rate allowed on the direct path. It has to be high enough that an exclusive-output source is not squeezed down.
+web.l5076	How to choose
+web.l5077	: follow what the dongle
+web.l5078	actually reports
+web.l5079	(visible in the USB decoder cell above). 384 kHz is the ceiling of a chip like the CX31993; if it only reaches 96 kHz, pick
+web.l5080	 and do not push it to the maximum blindly.
+web.l5081	HiFi channel rate (the path USB actually takes)
+web.l5082	With a dongle attached, USB audio
+web.l5083	does not go through the mixer
+web.l5084	. It goes out the vendor HiFi port, for example
+web.l5085	How to choose
+web.l5086	: pin it to
+web.l5087	the rate of what you are listening to
+web.l5088	, and that rate plays
+web.l5089	straight through with no resampling
+web.l5090	. NetEase's ultra-clear master and QQ Music's finest tier are usually
+web.l5091	192 kHz (recommended)
+web.l5092	; for a 96k master choose 96 kHz.
+web.l5093	Show why the HiFi channel goes straight out, and how to verify it
+web.l5094	Other rates are only upsampled and lose nothing.
+web.l5095	Never choose a lower rate
+web.l5096	 (that downsamples lossily).
+web.l5097	 is factory behaviour.
+web.l5098	Beats factory
+web.l5099	: the factory HiFi port
+web.l5100	always follows the DAC's maximum capability
+web.l5101	, so every source gets pulled up and resampled. Pinning it to
+web.l5102	your library's rate
+web.l5103	 makes that content play
+web.l5104	without resampling
+web.l5105	 (a 192k master or the finest streaming tier then really is lossless end to end).
+web.l5106	How
+web.l5107	: for 192k masters choose
+web.l5108	; for 96k masters choose 96 kHz. For a mostly 44.1k library pin
+web.l5109	 (master content is then upsampled by an integer factor of four, which is lossless). During playback, deep check 5b showing
+web.l5110	means it is working. If unsure, choose
+web.l5111	 (factory, never worse).
+web.l5112	Passthrough bit depth
+web.l5113	USB and wired output ports: the
+web.l5114	bit-depth ceiling
+web.l5115	. The factory usually declares only 16bit, and Hi-Res sources are truncated until 24 or 32bit is added. 16bit is always kept.
+web.l5116	How to choose
+web.l5117	: if the decoder accepts 24bit, choose
+web.l5118	24-bit (recommended)
+web.l5119	. Choose 32-bit only when it is confirmed to support 32bit.
+web.l5120	 is the most conservative baseline (
+web.l5121	experimental
+web.l5122	). Choosing above what the decoder can do may leave it
+web.l5123	silent
+web.l5124	Speaker and Smart PA hardware section
+web.l5125	One-press speaker tuning
+web.l5126	44.1k + 24bit, no resampling
+web.l5127	Sets the speaker and earpiece to the "
+web.l5128	" no-resampling combination in one press: playback stops being resampled and the bit depth is filled in at the same time (
+web.l5129	recommended
+web.l5130	). If you mostly watch video on the speaker, use Restore auto instead.
+web.l5131	Loudness Turbo
+web.l5132	full boost · digital pre-gain
+web.l5133	One-press tune (44.1k / 24bit)
+web.l5134	44.1k library · recommended
+web.l5135	Restore auto (16bit)
+web.l5136	back to factory
+web.l5137	Speaker rate tier
+web.l5138	The phone's
+web.l5139	speaker and earpiece
+web.l5140	port rate. For a 44.1k library choose
+web.l5141	44.1 kHz (recommended)
+web.l5142	; otherwise keep
+web.l5143	 for factory. Do not choose a lower rate (that downsamples lossily).
+web.l5144	Show why the speaker avoids resampling, and the shared Bluetooth port
+web.l5145	Beats factory
+web.l5146	: the factory speaker port is usually
+web.l5147	locked to 48 kHz
+web.l5148	, so 44.1k music on the speaker is always resampled. Pinning it to
+web.l5149	gives the speaker the same zero resampling, and together with the mixer rate the whole chain is free of SRC.
+web.l5150	How
+web.l5151	: pin 44.1k to listen to music on the speaker; deep check section 5 showing the speaker tier active means it is working. If you mostly watch video on the speaker, leave
+web.l5152	. Bluetooth speakers and car units use the same port, so if an SBC or AAC device sounds worse, go back to
+web.l5153	and check.
+web.l5154	Speaker bit-depth ceiling
+web.l5155	Built-in DACs usually handle 24bit while the factory policy declares only 16bit. Adding
+web.l5156	24-bit (recommended)
+web.l5157	reduces truncation loss in playback. Choose 32-bit only when the hardware is confirmed to support it; choosing above the hardware's capability may leave the speaker
+web.l5158	silent
+web.l5159	DSP bit width force
+web.l5160	Forces the Qualcomm QTI ADSP
+web.l5161	ASM stream to a fixed bit width
+web.l5162	 (injects the property
+web.l5163	). Recommended:
+web.l5164	16 (off)
+web.l5165	 is factory behaviour and the first thing to fall back to if something breaks.
+web.l5166	Show ADSP bit-width injection and the effect troubleshooting order
+web.l5167	Beats factory
+web.l5168	: the factory never injects that property, so the ADSP mixing path runs at its default width with
+web.l5169	truncation in between
+web.l5170	. Forcing it to
+web.l5171	makes the speaker chain work at the wider depth.
+web.l5172	How
+web.l5173	: first turn off vendor effects such as Dolby or spatial audio in system settings
+web.l5174	
+web.l5175	 to rule out DSP stacking, then choose 24-bit and press Apply. After the audio service restarts, deep check section 6 showing injected with a live property of 24 means it is working. If stacking a vendor effect makes it worse, back out in this order: vendor effects off, DSP back to 16, bit depth back to 16.
+web.l5176	Smart PA hardware gain tuning
+web.l5177	⚠️ Overload warning: this tier raises the amplifier chip's output power directly.
+web.l5178	Going past what the diaphragm can take causes
+web.l5179	irreversible hardware damage
+web.l5180	 (torn diaphragm, burnt voice coil, permanent distortion).
+web.l5181	Safe practice
+web.l5182	: keeping
+web.l5183	factory 0
+web.l5184	is the safe choice. If you do want more, start at
+web.l5185	+1dB and listen for a full day before the next step
+web.l5186	, and if you hear
+web.l5187	break-up, a dull thud or level jumping
+web.l5188	, press Safe reset to 0dB below at once.
+web.l5189	Why +6dB is not simply better (and what makes it worse)
+web.l5190	Every +3dB of loudness doubles driver power, and harmonic distortion plus clipping rise with it. On most phones the audible gain goes negative past +3dB, so leave boost at
+web.l5191	maximum 2
+web.l5192	 (the factory setting). Lowering it saves power and costs fidelity.
+web.l5193	A/B audition (0dB ⇄ +1dB)
+web.l5194	Safe reset to 0dB
+web.l5195	Real loudness (dB)
+web.l5196	Detecting…
+web.l5197	Enable
+web.l5198	A/B compare
+web.l5199	Back to factory
+web.l5200	Why raising PA power changes nothing, and why this row does
+web.l5201	The PA gain tier writes the amplifier's own gain register. Measured: the factory
+web.l5202	value on a TFA9874 already equals the maximum tier in firmware, so pushing +6dB lands under 0.5dB from factory. And MediaTek's
+web.l5203	sits nowhere in the speaker path (I2S3 feeds the PA directly). So "more power, same sound" is not your imagination.
+web.l5204	Only two things actually raise loudness, and the device picks one:
+web.l5205	ACF firmware baseline
+web.l5206	 (Awinic AW882xx family): one byte, then a reboot.
+web.l5207	Digital-domain inputGain
+web.l5208	 (MediaTek / RT5512 family): an audio effect chain, live and reversible.
+web.l5209	Restart the audio service after applying
+web.l5210	On means Apply also restarts the audio service, so the change takes effect
+web.l5211	immediately
+web.l5212	 (current playback is interrupted for a moment). Off means it takes effect on the next reboot, which is
+web.l5213	the safer choice
+web.l5214	Apply
+web.l5215	One-tap restore
+web.l5216	Glass effect and background canvas
+web.l5217	Background off
+web.l5218	Panel opacity
+web.l5219	How opaque the card and tier panels are when a background is on: 0% is fully transparent, 100% fully opaque. Text always stays opaque so it stays readable.
+web.l5220	Tap a preset to switch backgrounds. Long press does nothing; use Edit to rename or customise. For a custom slot: pick an image, crop it, save.
+web.l5221	Crop and zoom
+web.l5222	What is inside the frame is what you get: drag with one finger, pinch to zoom. Anything dimmed outside the frame is not saved.
+web.l5223	Rename
+web.l5224	name the selected slot
+web.l5225	Pick image
+web.l5226	from the phone gallery
+web.l5227	Save this area
+web.l5228	exports only the pixels inside the frame
+web.l5229	Clear slot
+web.l5230	restores the built-in image
+web.l5231	Pinch or scroll to zoom, drag with one finger to position. The image can only shrink to exactly fill the crop frame, so no gaps appear. Saving is lossless (PNG; a JPEG original stays JPEG at quality 0.92). Only when the export exceeds the storage budget are you asked to scale, and the resulting size is stated when that happens. Picking a different image avoids it.
+web.l5232	Run log
+web.l5233	Copy
+web.l5234	Refresh
+web.l5235	Self test (for troubleshooting)
+web.l5236	Copy
+web.l5237	Run again
+web.l5238	When the state cannot be read, copy or screenshot this block and the problem can be located: it shows which root bridge the WebUI found, which call form it uses, the module directory it resolved, and the raw return of the last command (errno, stdout, stderr).
+web.l5239	Deep check
+web.l5240	Collapse sections
+web.l5241	Copy
+web.l5242	Start check
+web.l5243	Set a tier and nothing changed? Start here.
+web.l5244	It follows the chain down and tells you which link the sound is stuck at.
+web.l5245	Config layer
+web.l5246	Did the module write the ceiling in
+web.l5247	System layer
+web.l5248	Did the audio service read it
+web.l5249	Capability layer
+web.l5250	What the decoder says it supports
+web.l5251	Chain layer
+web.l5252	What is actually running right now
+web.l5253	A layer only matters once the one above it passed. If the
+web.l5254	config layer
+web.l5255	itself failed, the rest does not matter yet: press Apply first.
+web.l5256	What "no open stream" in the chain layer means
+web.l5257	Three cases, and none of them means the module is broken:
+web.l5258	· this device's kernel does not expose
+web.l5259	, so judge by the system and capability layers instead;
+web.l5260	· playback was paused at the moment of the check, so start a track and press again;
+web.l5261	· the player holds the device through its own USB driver (HiBy, UAPP and similar), in which case the DAC is direct and the module is not involved.
+web.l5262	The verdict section states plainly which path is in use:
+web.l5263	direct
+web.l5264	mixed
+web.l5265	,
+web.l5266	or outside the audio stack
+web.l5267	Device adaptation check
+web.l5268	Collapse sections
+web.l5269	Copy
+web.l5270	Collect adaptation info
+web.l5271	Use this after changing device, or when nothing happens at all after flashing. It only reads and changes nothing, then reports three things so the maintainer can locate the problem:
+web.l5272	
+web.l5273	
+web.l5274	which policy files were used and which were skipped with the reason; what the patch was based on; and the real output path and card number of the audio.
+web.l5275	About one-tap restore
+web.l5276	Lossless and reversible
+web.l5277	One press unmounts the patch, returns to the factory policy and restarts the audio service. Music cuts out for a moment, which is normal.
+web.l5278	Restore is lossless. The module never writes to a system partition, the factory XML has not changed by a byte, and only a temporary file was layered over it.
+web.l5279	After a restore the module is still installed, just inactive.
+web.l5280	Your settings are kept
+web.l5281	. Press Apply again and you are back where you were.
+web.l5282	To remove it completely, uninstall the module in KernelSU, Magisk or APatch and the script cleans up the leftovers under
+web.l5283	
+web.l5284	How it works and what it will not do
+web.l5285	It only replaces this device's
+web.l5286	factory audio policy XML
+web.l5287	 (files such as
+web.l5288	or
+web.l5289	) through a systemless bind mount. It
+web.l5290	writes to no partition
+web.l5291	, and uninstalling restores everything.
+web.l5292	It rebuilds from
+web.l5293	this device's own factory files
+web.l5294	as the only baseline, changing sample rate and bit depth and nothing else. No mixPort, devicePort or route is added or removed. Microphones, Bluetooth, the speaker, spatial audio and hardware FLAC decoding all stay as they were.
+web.l5295	The module raises the USB and wired DIRECT passthrough ceiling to the tier you choose and adds 16, 24 and 32-bit depth. NetEase's
+web.l5296	exclusive USB output
+web.l5297	, Apple Music, QQ Music Hi-Res, HiBy and UAPP all take that DIRECT path.
+web.l5298	Bit depth is usually the real bottleneck, not sample rate
+web.l5299	. The factory USB port's rate is often already enough, while the depth is
+web.l5300	only 16bit
+web.l5301	. So on a device capped at 96k the gain this module offers is the 24bit. Choose the depth ceiling by what the decoder actually does; choosing higher leaves it silent.
+web.l5302	"384 kHz everywhere" does not exist on Android
+web.l5303	. The system mixing path always has one fixed working rate. What this module offers is two independent things: exclusive or DIRECT output requested by an app can reach a high rate, and the global mixer rate can be aligned to your library so no app gets resampled.
+web.l5304	The hardware FLAC and APE decode path (
+web.l5305	) is left exactly as the factory shipped it. Those decoders have their own rate ceiling, and forcing a higher one produces silence.
+web.l5306	If you end up with no sound: press One-tap restore, or uninstall the module and reboot.
+web.l5307	lizi600jin · universal build ·
+web.l5308	Smart PA power meter
+web.l5309	Switch between factory 0dB and your chosen gain tier to compare by ear
+web.l5310	No second confirmation: drop the amplifier back to the safe factory 0dB at once
+web.l5311	Enable or disable real loudness boost
+web.l5312	Blind compare between enabled and factory
+web.l5313	Both sides back to factory
+web.l5314	Main action bar
+web.l5315	Current slot name
+web.l5316	Expand or collapse the sections
+web.l5317	Jump to a check section
+web.l5318	Collapse or expand the adaptation block
+web.l5319	no resampling for a 44.1k library (recommended)
+web.l5320	factory default
+web.l5321	high-ratio upsample
+web.l5322	maximum · high-end devices
+web.l5323	Factory dynamic: follows the dongle's maximum (everything upsampled)
+web.l5324	44.1k library
+web.l5325	48k library
+web.l5326	96k master
+web.l5327	ultra-clear master or finest tier (recommended)
+web.l5328	384k master · high-end devices
+web.l5329	Auto-detect
+web.l5330	384 kHz full-fat
+web.l5331	192 kHz master
+web.l5332	96 kHz high resolution
+web.l5333	44.1 kHz global alignment
+web.l5334	192 kHz global mixer
+web.l5335	384 kHz global mixer
+web.l5336	16bit only
+web.l5337	16 + 24 + 32bit, the widest (default)
+web.l5338	factory behaviour (recommended)
+web.l5339	no resampling for a 44.1k library
+web.l5340	no resampling for a 48k library
+web.l5341	96k master
+web.l5342	192k master
+web.l5343	maximum · high-end devices
+web.l5344	16 (off)
+web.l5345	injects no enforce property (factory ADSP bit width)
+web.l5346	force ADSP 24bit (injected on apply, cleared on restore)
+web.l5347	force ADSP 32bit (injected on apply, cleared on restore)
+web.l5348	keep factory (default)
+web.l5349	factory 0 (recommended)
+web.l5350	Moondrop Jimi forever
+web.l5351	Moondrop forever
+web.l5352	TanChjim forever
+web.l5353	Custom 
+web.l5354	Empty slot 
+web.l5355	Custom · 
+web.l5356	press Edit to upload
+web.l5357	Built-in presets
+web.l5358	Edit
+web.l5359	name, upload, crop
+web.l5360	The background is off. Tap any preset to turn it back on.
+web.l5361	Current: "
+web.l5362	" (built-in). Press Edit to rename.
+web.l5363	Current: "
+web.l5364	" (custom · 
+web.l5365	Current: empty slot 
+web.l5366	. Pick an image and save it to use it.
+web.l5367	 (no localStorage in this environment, background settings will not be remembered)
+web.l5368	9:19.5 (full screen, recommended)
+web.l5369	9:16 (traditional)
+web.l5370	Adapt to this device
+web.l5371	Loaded 
+web.l5372	. What is inside the frame is the saved background; drag or pinch to adjust, then press Save this area.
+web.l5373	The image could not be read. Try a different one.
+web.l5374	Press Pick image first, then save.
+web.l5375	No usable slot.
+web.l5376	Save refused: this image exports at about 
+web.l5377	KB, over the 2.5MB per-image budget of 
+web.l5378	KB, and it does not fit even scaled to 
+web.l5379	. Crop it smaller and save again.
+web.l5380	Scaled to 
+web.l5381	 to fit storage (a 
+web.l5382	% reduction). Picking a smaller crop avoids the scale.
+web.l5383	This environment has no localStorage, so a custom image cannot be saved.
+web.l5384	Slot "
+web.l5385	" already holds an image (3 custom slots share 
+web.l5386	KB, 2.5MB each). Overwrite it?
+web.l5387	Save refused: the browser rejected the storage write (quota). This image is about 
+web.l5388	KB. Crop it smaller, or clear another custom slot and try again.
+web.l5389	The custom image 
+web.l5390	was saved to "
+web.l5391	Select a custom slot (empty 1 to 3) in the presets first, then clear.
+web.l5392	Cleared slot 
+web.l5393	Select a slot first, then rename.
+web.l5394	The name cannot be empty.
+web.l5395	Renamed the current slot to "
+web.l5396	Mount
+web.l5397	Module and active files
+web.l5398	Ports
+web.l5399	Output ports detected
+web.l5400	Config layer
+web.l5401	the ceiling written into the active files
+web.l5402	System layer
+web.l5403	what audioserver read
+web.l5404	Capability layer
+web.l5405	what the DAC says it supports
+web.l5406	Chain layer
+web.l5407	what is actually running right now
+web.l5408	Owner
+web.l5409	who holds the dongle
+web.l5410	Verdict
+web.l5411	summary and call
+web.l5412	Device
+web.l5413	adaptation info
+web.l5414	Vendor effects state
+web.l5415	Nothing to copy yet
+web.l5416	Copied (
+web.l5417	 characters)
+web.l5418	Copied ✓
+web.l5419	Copy failed. Long-press the log area and copy by hand.
+web.l5420	Run the check first to produce a sectioned report
+web.l5421	Expand all
+web.l5422	Collapse sections
+web.l5423	High resolution · 96 kHz / 24-bit
+web.l5424	CX31993 or any dongle that does 384k
+web.l5425	confirm → 
+web.l5426	A/B: switch to +
+web.l5427	A/B: back to factory 0dB (currently +
+web.l5428	Current: not configured (factory 0, stock power)
+web.l5429	Current: factory 0 (stock power, safest)
+web.l5430	Current: +
+web.l5431	dB (above stock power, return to factory 0 at the first sign of break-up)
+web.l5432	 (not the factory maximum of 2; saves power but clips earlier)
+web.l5433	Unavailable
+web.l5434	This device has neither an ACF firmware blob nor the bundled digital service, so this row is unavailable.
+web.l5435	PA power tiers still work on their own.
+web.l5436	Enable
+web.l5437	ACF firmware baseline
+web.l5438	Custom ACF mounted: top 
+web.l5439	 / bottom 
+web.l5440	 (attenuation, smaller is louder). Takes effect after a reboot
+web.l5441	Factory ACF: top 
+web.l5442	 / bottom 
+web.l5443	. Enabling needs one reboot.
+web.l5444	Disable
+web.l5445	Enable
+web.l5446	Digital-domain inputGain
+web.l5447	gain 
+web.l5448	balance 
+web.l5449	net push ceiling +
+web.l5450	Service running · 
+web.l5451	Not enabled · 
+web.l5452	defaults not written yet
+web.l5453	 · mute test active
+web.l5454	 · bypassed (A/B)
+web.l5455	Disable
+web.l5456	Enable
+web.l5457	Enabling…
+web.l5458	Restoring…
+web.l5459	Real loudness: 
+web.l5460	the command failed
+web.l5461	enabled (ACF needs a reboot)
+web.l5462	back to factory
+web.l5463	Real loudness: 
+web.l5464	root bridge  : 
+web.l5465	 not found
+web.l5466	call form    : 
+web.l5467	module dir   : 
+web.l5468	 unresolved
+web.l5469	tiers        : mixer 
+web.l5470	 / ceiling 
+web.l5471	 / depth 
+web.l5472	last command : 
+web.l5473	(empty)
+web.l5474	(empty)
+web.l5475	last command : nothing has run yet
+web.l5476	Restored to factory
+web.l5477	Patch active
+web.l5478	Not active
+web.l5479	Mounted
+web.l5480	Not mounted
+web.l5481	auto (follows the dongle's maximum)
+web.l5482	 (pinned)
+web.l5483	auto (factory)
+web.l5484	 (pinned)
+web.l5485	16 (off)
+web.l5486	-bit (forced)
+web.l5487	 files
+web.l5488	Disabled
+web.l5489	No such library here
+web.l5490	 libraries
+web.l5491	Not found
+web.l5492	⚠ The old OnePlus 13-only module is still installed. Both rewrite the audio policy, so uninstall the old one in your module manager and reboot.
+web.l5493	The patch is not mounted and the factory policy is in force. Press Apply to enable it now, or reboot and the module mounts during boot.
+web.l5494	⚠ The policy layer is active, but the USB HAL library (libalsautils) still carries the factory rate table.
+web.l5495	That is where the real hardware ceiling usually sits (96k in most cases). Press Apply to retry, or reboot once so the boot pass mounts it again.
+web.l5496	If it stays that way twice, run Start check or the command hifi status to see why the HAL layer was skipped.
+web.l5497	This device has no AOSP USB HAL library, possibly because the vendor wrote its own. The module then only affects the policy layer, which is normal and needs no action.
+web.l5498	⚠ Your decoder tops out at 
+web.l5499	, but the passthrough ceiling is set to 
+web.l5500	. A ceiling above what the device can do may leave it silent. Lower it.
+web.l5501	Your decoder supports up to 
+web.l5502	, but the ceiling is only set to 
+web.l5503	. You can raise it.
+web.l5504	bit is above what the decoder can do (
+web.l5505	bit), which may also leave it silent. Lower the bit depth to 
+web.l5506	Apply
+web.l5507	The root bridge is visible (
+web.l5508	), but none of the 
+web.l5509	 call forms answered. Paste the self test below into an issue.
+web.l5510	The root bridge works (
+web.l5511	, form 
+web.l5512	), but none of the three probes found the module directory. The module may be installed badly, disabled, or have an id other than 
+web.l5513	BAD_STATUS (hifi json produced no JSON, stderr: 
+web.l5514	No root bridge
+web.l5515	Reading state failed: 
+web.l5516	A task is already running in the background, wait for it to finish
+web.l5517	A task is already running in the background (device reported busy)
+web.l5518	Submit failed
+web.l5519	The background task did not report back in time (it may still be restarting the audio stack, refresh later)
+web.l5520	Lost the connection to the device; the task may still be running
+web.l5521	Mounting… 
+web.l5522	s (the first one is slower)
+web.l5523	Applying…
+web.l5524	Applying…
+web.l5525	Apply failed (rc=
+web.l5526	). Open the self test for the detailed log
+web.l5527	Applied · mixer 
+web.l5528	 / ceiling 
+web.l5529	 / HiFi port 
+web.l5530	 / depth 
+web.l5531	 / speaker 
+web.l5532	off
+web.l5533	Apply failed: 
+web.l5534	Applying…
+web.l5535	Auto-detect failed: no USB audio device found, or the dongle is not ready
+web.l5536	Auto-detected and configured
+web.l5537	Auto-detect failed: 
+web.l5538	Preset apply failed (rc=
+web.l5539	). Open the self test for the detailed log
+web.l5540	Switched to "
+web.l5541	Preset apply failed: 
+web.l5542	Checking…
+web.l5543	Collecting four evidence layers (config, system, capability, chain)…
+web.l5544	Note: the chain layer is only visible during playback, so keep the music playing.
+web.l5545	(no output)
+web.l5546	Check finished
+web.l5547	Check failed: 
+web.l5548	Check failed: 
+web.l5549	Collecting adaptation info…
+web.l5550	Collecting device adaptation info (policy files, patch baseline, real output path)…
+web.l5551	If a device is unsupported or flashing had no effect, send this whole block to the maintainer.
+web.l5552	(no output)
+web.l5553	Adaptation info collected
+web.l5554	Collection failed: 
+web.l5555	Collection failed: 
+web.l5556	Tuning…
+web.l5557	Speaker 
+web.l5558	restore
+web.l5559	tune
+web.l5560	failed: 
+web.l5561	Speaker loudness raised to Turbo (factory profile at full output plus full boost plus digital pre-gain)
+web.l5562	Speaker restored to factory
+web.l5563	Speaker tuned (44.1k / 24bit)
+web.l5564	Speaker 
+web.l5565	restore
+web.l5566	tune
+web.l5567	failed: 
+web.l5568	back to factory 0 (stock power, safest)
+web.l5569	raise the speaker PA gain to +
+web.l5570	. This raises driver power directly and can damage the diaphragm, cause distortion or break hardware.
+web.l5571	Tap the same tier again to confirm. At the first sign of break-up, return to factory 0.
+web.l5572	Adjusting PA…
+web.l5573	Smart PA adjust failed: 
+web.l5574	This device's Smart PA does not support gain tiers (send hifi adapt to help add support)
+web.l5575	PA gain restored to factory
+web.l5576	, factory +20dB to now about +
+web.l5577	PA gain switched to +
+web.l5578	 dB
+web.l5579	, live on the speaker
+web.l5580	Smart PA adjust failed: 
+web.l5581	One-tap restore unmounts the patch, returns to the factory audio policy and restarts the audio service.
+web.l5582	· Lossless and reversible, the factory files were never modified
+web.l5583	· Current playback will be interrupted
+web.l5584	· Your settings are kept, so you can enable it again at any time\nContinue?
+web.l5585	Restoring…
+web.l5586	Restoring… 
+web.l5587	Restoring…
+web.l5588	Restore failed (rc=
+web.l5589	). Open the self test for the detailed log
+web.l5590	Restored to the factory policy
+web.l5591	Restore failed: 
+web.l5592	Refreshed
+web.l5593	Detected again
+web.l5594	Detect failed: 
+web.l5595	Switching…
+web.l5596	failed
+web.l5597	Bypassed (factory sound)
+web.l5598	Enabled again
+web.l5599	Return both sides of real loudness to factory?
+web.l5600	· ACF devices: unmount the custom firmware (the chip reads the factory value back after a reboot)
+web.l5601	· Digital devices: stop the service and the sound returns to factory at once
+web.l5602	Restoring…
+web.l5603	Back to factory: 
+web.l5604	failed
+web.l5605	Back to factory
+web.l5606	Back to factory: 
+web.l5607	Self test re-run
+web.u001	No USB audio device detected. Plug in your dongle and tap Detect Again.
+web.u002	DAC max advertised rate: 
+web.u003	DAC formats: 
+web.u004	 (S16_LE = 16-bit, S24_3LE = 24-bit, S32_LE = 32-bit)
+web.u005	⚠ Current Direct Ceiling exceeds this DAC's limit and may cause silence. Lower the ceiling.
+web.u006	Tip: 96 kHz and 192 kHz tiers are always kept for compatibility testing.
+web.u007	No KernelSU / APatch root bridge found here. Run in a terminal: 
+web.u008	Verdict
+web.u009	Whether the module is working, live rate & bit depth
+web.u010	Live Audio Path & Driver
+web.u011	Tap to expand active route, ALSA stream & USB driver owner
+web.u012	DAC Hardware Capability
+web.u013	Tap to expand supported rates & bit formats of your USB DAC
+web.u014	Patch & System Details
+web.u015	Tap to expand mounted policies, ports & audioserver ceilings
+web.u016	Connection Summary
+web.u017	Bridge & Module Details
+web.u018	Last Command Raw Output (Debug)
+web.u019	✅ Root bridge connected · Module active
+web.u020	⚠️ Root connected · Patch currently inactive (tap Apply to activate)
+web.u021	❌ Root bridge not connected — open WebUI via KernelSU / APatch
+web.u022	Active settings: Mixer %1 · Direct %2 · %3-bit
+web.u023	Tap to expand bridge name, call form & module path
+web.u024	Tap to expand last command, exit code & raw output
+web.u025	 (Note: if Bluetooth LE Audio / LC3 gaming audio gets loud or muffled—especially on Honor devices—keep this set to 16 / Off.)
+web.u026	Tap any section header to expand or collapse details. Verdict at the top tells you right away if the module is working.
+web.u027	Expand All
+web.u028	Collapse Details

@@ -67,42 +67,58 @@ rates_for() {
 # ------------------------------------------------------------------ byte tools
 # One single pass over the file: for every "label:rates" spec, print
 #   <label> <occurrences> <first byte offset>
+#
+# Uses hex dump + awk's native C `index()` (memmem/strstr) instead of a nested
+# byte-array loop in awk bytecode: ~15-20x faster on Android (~30ms vs ~600ms
+# on a 24 KB libalsautils.so) while staying 100% POSIX and exact on byte offsets.
 scan_pat() {
-  od -An -v -tu1 "$1" 2>/dev/null | awk -v spec="$2" '
+  od -An -v -tx1 "$1" 2>/dev/null | awk -v spec="$2" '
     BEGIN {
       nl = split(spec, L, ";")
       for (li = 1; li <= nl; li++) {
-        if (L[li] == "") { len[li] = 0; continue }
+        if (L[li] == "") { pat[li] = ""; continue }
         ci = index(L[li], ":")
         lab[li] = substr(L[li], 1, ci - 1)
         n = split(substr(L[li], ci + 1), a, " ")
-        base[li] = PS + 1
+        hx = ""
         for (i = 1; i <= n; i++) {
           v = a[i] + 0
-          p[++PS] = v % 256
-          p[++PS] = int(v / 256)      % 256
-          p[++PS] = int(v / 65536)    % 256
-          p[++PS] = int(v / 16777216) % 256
+          hx = hx sprintf("%02x%02x%02x%02x",
+                          v % 256,
+                          int(v / 256)      % 256,
+                          int(v / 65536)    % 256,
+                          int(v / 16777216) % 256)
         }
-        len[li] = PS - base[li] + 1
+        pat[li] = hx
       }
+      S = ""
     }
-    { for (i = 1; i <= NF; i++) B[++bn] = $i + 0 }
+    {
+      gsub(/[ \t]+/, "")
+      S = S $0
+    }
     END {
-      for (li = 1; li <= nl; li++) { cnt[li] = 0; off[li] = -1 }
-      for (i = 1; i <= bn; i++) {
-        for (li = 1; li <= nl; li++) {
-          if (len[li] <= 0) continue
-          if (i + len[li] - 1 > bn) continue
-          hit = 1
-          b0 = base[li]
-          for (j = 1; j <= len[li]; j++) {
-            if (B[i + j - 1] != p[b0 + j - 1]) { hit = 0; break }
+      slen = length(S)
+      for (li = 1; li <= nl; li++) {
+        cnt = 0; off = -1
+        p = pat[li]
+        if (p != "") {
+          pos = 1
+          while (pos <= slen) {
+            rel = index(substr(S, pos), p)
+            if (rel == 0) break
+            abs = pos + rel - 1
+            if ((abs % 2) == 1) {
+              cnt++
+              if (off < 0) off = int((abs - 1) / 2)
+              pos = abs + 2
+            } else {
+              pos = abs + 1
+            }
           }
-          if (hit) { cnt[li]++; if (off[li] < 0) off[li] = i - 1 }
         }
+        printf "%s %d %d\n", lab[li], cnt, off
       }
-      for (li = 1; li <= nl; li++) printf "%s %d %d\n", lab[li], cnt[li], off[li]
     }'
 }
 
@@ -128,10 +144,23 @@ hex_of() {
   }'
 }
 
-nbytes_of() { printf '%s' "$1" | awk '{ print NF * 4 }'; }
+nbytes_of() { set -- $1; printf '%s' "$(($# * 4))"; }
 
-field() { printf '%s' "$1" | awk -v k="$2" '$1 == k { print $2; exit }'; }
-offof() { printf '%s' "$1" | awk -v k="$2" '$1 == k { print $3; exit }'; }
+# Parse "<label> <count> <offset>" scan lines in pure shell (0 extra awk forks)
+parse_scan() {
+  n_orig=0; n_192=0; n_384=0; n_768=0
+  off_orig=-1; off_192=-1; off_384=-1; off_768=-1
+  while IFS=' ' read -r _ps_k _ps_c _ps_o; do
+    case "$_ps_k" in
+      orig) n_orig="$_ps_c"; off_orig="$_ps_o" ;;
+      e192) n_192="$_ps_c";  off_192="$_ps_o" ;;
+      e384) n_384="$_ps_c";  off_384="$_ps_o" ;;
+      e768) n_768="$_ps_c";  off_768="$_ps_o" ;;
+    esac
+  done <<EOF
+$1
+EOF
+}
 
 # ----------------------------------------------------------------------- main
 if [ "$CHECK" = 1 ]; then
@@ -158,11 +187,7 @@ NEW="$(rates_for "$CEIL")"
 SPEC="orig:$ORIG;e192:$R192;e384:$R384;e768:$R768"
 
 scan="$(scan_pat "$ORIGF" "$SPEC")"
-n_orig="$(field "$scan" orig)"
-n_192="$(field "$scan" e192)"
-n_384="$(field "$scan" e384)"
-n_768="$(field "$scan" e768)"
-off_orig="$(offof "$scan" orig)"
+parse_scan "$scan"
 
 # already unlocked by us, by another module, or by a previous ROM build
 if [ "${n_orig:-0}" = "0" ]; then
@@ -233,15 +258,18 @@ reason=""
 sz_after="$(wc -c < "$OUTF" | tr -d ' ')"
 [ "$sz_before" = "$sz_after" ] || { ok=0; reason="size $sz_before -> $sz_after"; }
 
+_orig_off="$off_orig"
 scan2="$(scan_pat "$OUTF" "$SPEC")"
-v_orig="$(field "$scan2" orig)"
+parse_scan "$scan2"
+v_orig="$n_orig"
 v_new=""
 v_off=""
 case "$NEW" in
-  "$R192") v_new="$(field "$scan2" e192)"; v_off="$(offof "$scan2" e192)" ;;
-  "$R384") v_new="$(field "$scan2" e384)"; v_off="$(offof "$scan2" e384)" ;;
-  "$R768") v_new="$(field "$scan2" e768)"; v_off="$(offof "$scan2" e768)" ;;
+  "$R192") v_new="$n_192"; v_off="$off_192" ;;
+  "$R384") v_new="$n_384"; v_off="$off_384" ;;
+  "$R768") v_new="$n_768"; v_off="$off_768" ;;
 esac
+off_orig="$_orig_off"
 
 [ "${v_orig:-0}" = "0" ] || { ok=0; reason="${reason:+$reason; }original table still present ($v_orig)"; }
 [ "${v_new:-0}" = "1" ]  || { ok=0; reason="${reason:+$reason; }new table occurrences $v_new (want 1)"; }

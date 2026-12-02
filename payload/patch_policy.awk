@@ -167,9 +167,9 @@ function rs_sort_join(   i, j, key, s) {
 # union(factory list, pool), drop everything above `cap`, ascending
 function make_rates(orig, pool, cap,   a, n, i) {
   RC = 0
-  n = split(orig, a, /[ \t]+/)
+  n = split(orig, a, /[ \t,]+/)
   for (i = 1; i <= n; i++) if (a[i] ~ /^[0-9]+$/ && (a[i] + 0) <= cap) rs_add(a[i])
-  n = split(pool, a, /[ \t]+/)
+  n = split(pool, a, /[ \t,]+/)
   for (i = 1; i <= n; i++) if (a[i] ~ /^[0-9]+$/ && (a[i] + 0) <= cap) rs_add(a[i])
   if (RC == 0) return ""
   return rs_sort_join()
@@ -179,7 +179,7 @@ function make_rates(orig, pool, cap,   a, n, i) {
 # position inside the list carries no meaning
 function add_rate(orig, r,   a, n, i) {
   RC = 0
-  n = split(orig, a, /[ \t]+/)
+  n = split(orig, a, /[ \t,]+/)
   for (i = 1; i <= n; i++) rs_add(a[i])
   rs_add(r)
   if (RC == 0) return ""
@@ -202,7 +202,7 @@ function mixer_only(orig, m,   a, n, i) {
   RC = 0
   rs_add(m)
   if (MIX_KEEP_ALL) {
-    n = split(orig, a, /[ \t]+/)
+    n = split(orig, a, /[ \t,]+/)
     for (i = 1; i <= n; i++) rs_add(a[i])
     if (RC == 0) return ""
     return rs_sort_join()
@@ -228,11 +228,40 @@ function fmt_name(bits) {
   if (DIA == "qti") {
     if (bits == 16) return "INT_16_BIT"
     if (bits == 24) return "INT_24_BIT"
+    if (bits == 248) return "FIXED_Q_8_24"
     return "INT_32_BIT"
   }
   if (bits == 16) return "AUDIO_FORMAT_PCM_16_BIT"
   if (bits == 24) return "AUDIO_FORMAT_PCM_24_BIT_PACKED"
+  if (bits == 248) return "AUDIO_FORMAT_PCM_8_24_BIT"
   return "AUDIO_FORMAT_PCM_32_BIT"
+}
+
+# Set or append an integer attribute on the opening tag of T[1..bn] if absent
+# or below minval.  Inserts right before '>' on the line that closes the
+# opening tag so multi-line <mixPort ...> tags stay well-formed and minimal.
+function ensure_open_attr_min(T, bn, key, minval,   i, cl, cur, ln, pos, ins) {
+  cur = ""
+  for (i = 1; i <= bn; i++) {
+    cl = CLIVE[BREF + i - 1]
+    if (cur == "") cur = attr(cl, key)
+    if (cur != "") {
+      if ((cur + 0) >= minval) return 0
+      T[i] = setattr(T[i], key, minval)
+      return 1
+    }
+    if (index(cl, ">") > 0) {
+      ln = T[i]
+      pos = index(ln, ">")
+      if (pos <= 0) return 0
+      # handle self-closing '/>' just in case
+      if (pos > 1 && substr(ln, pos - 1, 1) == "/") pos--
+      ins = " " key "=\"" minval "\""
+      T[i] = substr(ln, 1, pos - 1) ins substr(ln, pos)
+      return 1
+    }
+  }
+  return 0
 }
 
 function is_profile(i) { return CLIVE[i] ~ /^[ \t]*<profile[ \t>]/ }
@@ -284,11 +313,34 @@ function factory_mix(   i, k, head, name, flags, v, a) {
       if (CLIVE[k] ~ /<\/mixPort>/) break
       if (!is_profile(k)) continue
       v = attr(L[k], "samplingRates")
-      split(v, a, /[ \t]+/)
+      split(v, a, /[ \t,]+/)
       if (a[1] ~ /^[0-9]+$/) return a[1]
     }
   }
   return 48000
+}
+
+# Collect all lines belonging to the opening tag of a buffered block B[1..bn]
+# (from B[1] through the first line containing '>'), so multi-line <devicePort>
+# and <mixPort> tags are classified identically to single-line ones.
+function open_tag_text(B, bn,   i, s, cl) {
+  s = ""
+  for (i = 1; i <= bn; i++) {
+    cl = CLIVE[BREF + i - 1]
+    s = s (i > 1 ? " " : "") cl
+    if (index(cl, ">") > 0) break
+  }
+  return s
+}
+
+# Is the enclosing <module name="..."> a non-USB / Bluetooth / submix module
+# that this patcher must never touch?  Touching a2dp / bluetooth / ble /
+# le_audio / hearing_aid / r_submix modules causes LE Audio (LC3) gaming
+# regressions and pollutes targets.lst with Bluetooth policy files.
+function is_excluded_module(m,   ml) {
+  ml = tolower(m)
+  if (ml == "") return 0
+  return (ml ~ /^(a2dp|bluetooth|bt|ble|le_audio|hearing_aid|r_submix|msd|stub)/)
 }
 
 # ============================================================ classification
@@ -297,11 +349,13 @@ function factory_mix(   i, k, head, name, flags, v, a) {
 #   "wired" -> 3.5 mm / analog: best effort, same treatment
 #   "mixer" -> speaker / earpiece: only the mixer rate gets aligned
 #   ""      -> leave alone
-function dev_class(head,   typ, tag, conn, role, tl) {
+function dev_class(head,   typ, tag, conn, role, dtyp, tl) {
+  if (is_excluded_module(CUR_MOD)) return ""
   typ  = attr(head, "type")
   tag  = attr(head, "tagName")
   conn = attr(head, "connection")
   role = attr(head, "role")
+  dtyp = attr(head, "deviceType")
   tl   = tolower(tag)
 
   # Never touch a capture port.  Raising a microphone port's sampling rates
@@ -310,8 +364,12 @@ function dev_class(head,   typ, tag, conn, role, tl) {
   # is the HIDL spelling.  The name test is a belt-and-braces fallback for the
   # rare policy that omits `role`.
   if (role == "source") return ""
-  if (typ ~ /_IN_/) return ""
+  if (typ ~ /_IN_/ || dtyp ~ /^IN_/) return ""
   if (tl ~ /(^|[ _-])mic($|[ _-])/ || tl ~ /input/) return ""
+  # Never touch Bluetooth / LE Audio / LC3 / Hearing Aid / Broadcast sinks
+  if (tolower(conn) ~ /^(bt|ble|a2dp|hdmi|ip|virtual|proxy|telephony|remote|aux|spdif)/) return ""
+  if (tl ~ /(^|[ _-])(bt|ble|a2dp|sco|le_audio|lc3|hearing_aid|broadcast)($|[ _-])/) return ""
+  if (typ ~ /BLUETOOTH|BLE|HEARING_AID|REMOTE_SUBMIX|BUS|HDMI|AUX_DIGITAL/) return ""
 
   if (typ != "") {                              # AOSP / HIDL style
     if (typ !~ /_OUT_/) return ""               # outputs only
@@ -323,24 +381,27 @@ function dev_class(head,   typ, tag, conn, role, tl) {
   }
 
   # QTI / AIDL style: no `type`, but there is `connection`
-  if (conn ~ /^(bt|hdmi|ip|virtual|proxy|telephony|remote|aux|spdif)/) return ""
-  if (conn == "usb" || tag ~ /usb/) return "usb"
-  if (tag ~ /speaker/ || tag ~ /earpiece/) return "mixer"
-  if (tag ~ /wired|headset|headphone/) return "wired"
+  if (conn == "usb" || tl ~ /usb/) return "usb"
+  if (tl ~ /speaker/ || tl ~ /earpiece/) return "mixer"
+  if (tl ~ /wired|headset|headphone/) return "wired"
   return ""
 }
 
-function mix_class(B, bn,   name, role, flags, i) {
-  name  = attr(B[1], "name")
-  role  = attr(B[1], "role")
+function mix_class(B, bn,   head, name, role, flags, nl, i, hasp) {
+  if (is_excluded_module(CUR_MOD)) return ""
+  head  = open_tag_text(B, bn)
+  name  = attr(head, "name")
+  role  = attr(head, "role")
+  nl    = tolower(name)
   # `flags` is usually on the opening tag, but several ROMs -- the Redmi K20
   # Pro's factory file among them -- wrap it onto the next line.  Classifying
   # from the head line alone silently skipped every such port (direct_pcm and
-  # voip_rx included), so scan the whole block for it.  Nothing else inside a
-  # mixPort carries a flags attribute, so the first hit is the port's own.
-  flags = ""
+  # voip_rx included), so scan the whole opening tag / block for it.
+  flags = attr(head, "flags")
   for (i = 1; i <= bn && flags == ""; i++) flags = attr(B[i], "flags")
   if (role != "source") return ""
+  # Never touch Bluetooth / LE Audio / A2DP / Hearing Aid / Submix / Call ports
+  if (nl ~ /(^|[ _-])(bt|a2dp|ble|le_audio|lc3|hearing_aid|r_submix|sco|voice|voip|incall|haptic|spatial)/) return ""
   if (flags ~ /DIRECT/ && flags !~ /COMPRESS_OFFLOAD|MMAP_NOIRQ|SPATIALIZER|OFFLOAD|RAW|VOIP/) return "direct"
   if ((flags ~ /PRIMARY/ && flags !~ /RAW/) || name ~ /^(low_latency|deep_buffer)/) return "mixer"
   # A dynamic vendor HiFi port ("hifi_playback"): no flags at all, and the name
@@ -348,12 +409,16 @@ function mix_class(B, bn,   name, role, flags, i) {
   # this is the port USB audio actually plays through on Qualcomm/OnePlus-style
   # ROMs, and it is the one port neither MIXER nor the HAL rate table can reach.
   if (HIFI ~ /^[0-9]+$/ && flags == "" && name ~ /[Hh]ifi/) return "hifi"
-  # AOSP-mainline note: the "usb_device output" mixPort (shipped in its own
-  # usb_audio_policy_configuration.xml) has the same dynamic, profile-less
-  # shape, but mixPort-level usb-named ports are deliberately NOT pulled into
-  # the hifi tier -- a static profile there can defeat the HAL capability
-  # negotiation (MTK xaga on-device evaluation, 2026-09-25).  The USB sink is
-  # already covered by dev_class() on the devicePort side.
+  # Static-profile USB output mixPort (e.g. "usb device output" in
+  # usb_audio_policy_configuration.xml when the vendor declared static profiles):
+  # lift its rate ceiling and bit depths just like the USB devicePort.
+  # Profile-less (dynamic) usb_device output mixPorts MUST stay untouched so
+  # HAL capability negotiation is never defeated (MTK xaga verified).
+  if (nl ~ /usb/ && nl !~ /accessory|input|mic|capture|surround/) {
+    hasp = 0
+    for (i = 1; i <= bn; i++) if (is_pblk(i)) { hasp = 1; break }
+    if (hasp) return "usb"
+  }
   return ""
 }
 
@@ -423,7 +488,21 @@ function emit_block(bn, cls, kind, name,
   for (i = 1; i <= bn; i++) T[i] = B[i]
 
   ne = 0; fpcm = 0; lastend = 0
-  pb16 = 0; pb24 = 0; pb32 = 0
+  pb16 = 0; pb24 = 0; pb24p = 0; pb24f = 0; pb32 = 0
+
+  # ---- 0. DIRECT concurrency guard (HyperOS 4 seek/skip mixer fallback &
+  #         ColorOS 17 gapless 96->48 transition fix).
+  #         When maxOpenCount/maxActiveCount are omitted on direct_pcm(_out),
+  #         AudioPolicyManager defaults both to 1: opening the next track or
+  #         seeking while the previous direct stream is still draining/closing
+  #         (e.g. recommendedMuteDurationMs="160") hits curOpenCount>=1 and
+  #         either forces fallback to deep_buffer/low_latency (mixer) or refuses
+  #         to switch sample rates until manually paused.  Lifting to 4/2 lets
+  #         gapless and seek transitions open the new direct stream cleanly.
+  if (kind == "mix" && cls == "direct") {
+    if (ensure_open_attr_min(T, bn, "maxOpenCount", 4)) CHANGED = 1
+    if (ensure_open_attr_min(T, bn, "maxActiveCount", 2)) CHANGED = 1
+  }
 
   # ---- 1. locate the profile elements and rewrite their rate lists --------
   i = 1
@@ -449,7 +528,11 @@ function emit_block(bn, cls, kind, name,
       if (fpcm == 0) fpcm = ne
       b = fmt_bits(tok)
       if (b == 16) pb16 = 1
-      else if (b == 24) pb24 = 1
+      else if (b == 24) {
+        pb24 = 1
+        if (tok == "FIXED_Q_8_24" || tok ~ /PCM_8_24_BIT/) pb24f = 1
+        else pb24p = 1
+      }
       else if (b == 32) pb32 = 1
     }
 
@@ -495,14 +578,20 @@ function emit_block(bn, cls, kind, name,
   if (fpcm > 0 && (cls != "mixer" || kind == "dev")) {
     bitcap = ((cls == "mixer") ? SPKBITS : BITS) + 0
     if (bitcap < 16 || bitcap > 32) bitcap = 16
-    # the fill only happens for a depth the factory did not declare
+    # the fill only happens for a depth the factory did not declare.
+    # For usb/wired/direct ports at >=24-bit, emit BOTH packed 24-bit
+    # (INT_24_BIT / PCM_24_BIT_PACKED) and 8.24 fixed-point (FIXED_Q_8_24 /
+    # PCM_8_24_BIT) so 24-bit-in-32-bit USB streams match directly without
+    # falling back to the mixer.
     need_fill = 0
-    for (b = 24; b <= 32; b += 8) {
-      if (bitcap < b) continue
-      if (b == 24 && pb24 == 1) continue
-      if (b == 32 && pb32 == 1) continue
-      need_fill = 1
+    if (bitcap >= 24) {
+      if (cls == "mixer") {
+        if (pb24 == 0) need_fill = 1
+      } else {
+        if (pb24p == 0 || pb24f == 0) need_fill = 1
+      }
     }
+    if (bitcap >= 32 && pb32 == 0) need_fill = 1
     # ---- frame-size guard (2026-10-17, K20 Pro evidence) ------------------
     # AudioFlinger derives the frame size of an output stream from the profile
     # it opened: bytes-per-sample(format) x channel count.  A profile with NO
@@ -547,11 +636,18 @@ function emit_block(bn, cls, kind, name,
       }
     }
     bs = ESTART[fpcm]; be = EEND[fpcm]
-    for (b = 24; b <= 32; b += 8) {
-      if (bitcap < b) continue
-      if (b == 24 && pb24 == 1) continue
-      if (b == 32 && pb32 == 1) continue
-      v = fmt_name(b)
+    nadd_list = 0
+    if (bitcap >= 24) {
+      if (cls == "mixer") {
+        if (pb24 == 0) ADD_FMTS[++nadd_list] = 24
+      } else {
+        if (pb24p == 0) ADD_FMTS[++nadd_list] = 24
+        if (pb24f == 0) ADD_FMTS[++nadd_list] = 248
+      }
+    }
+    if (bitcap >= 32 && pb32 == 0) ADD_FMTS[++nadd_list] = 32
+    for (fi = 1; fi <= nadd_list; fi++) {
+      v = fmt_name(ADD_FMTS[fi])
       cn = 0
       for (k = bs; k <= be; k++) {
         ln = T[k]
@@ -606,6 +702,7 @@ END {
   FMIX = factory_mix()
   if (FMIX !~ /^[0-9]+$/) FMIX = 48000
 
+  CUR_MOD = ""
   i = 1
   while (i <= N) {
     # drop a provenance header from a previous run, so patching a patched file
@@ -613,6 +710,12 @@ END {
     # archived factory copy, but a stale -- or hand-edited -- file must not
     # silently accumulate headers)
     if (index(L[i], MARKER) > 0 && CLIVE[i] ~ /^[ \t]*$/) { i++; continue }
+
+    if (CLIVE[i] ~ /^[ \t]*<module[ \t>]/) {
+      CUR_MOD = attr(CLIVE[i], "name")
+    } else if (CLIVE[i] ~ /<\/module>/) {
+      CUR_MOD = ""
+    }
 
     if (CLIVE[i] ~ /^[ \t]*<mixPort[ \t>]/) {
       BREF = i
@@ -630,7 +733,8 @@ END {
           i++
         }
       }
-      emit_block(bn, mix_class(B, bn), "mix", attr(B[1], "name"))
+      mhead = open_tag_text(B, bn)
+      emit_block(bn, mix_class(B, bn), "mix", attr(mhead, "name"))
       continue
     }
     if (CLIVE[i] ~ /^[ \t]*<devicePort[ \t>]/) {
@@ -645,9 +749,10 @@ END {
           i++
         }
       }
-      role = attr(B[1], "role")
-      cls = (role == "" || role == "sink") ? dev_class(B[1]) : ""
-      tag = attr(B[1], "tagName"); if (tag == "") tag = attr(B[1], "type")
+      dhead = open_tag_text(B, bn)
+      role = attr(dhead, "role")
+      cls = (role == "" || role == "sink") ? dev_class(dhead) : ""
+      tag = attr(dhead, "tagName"); if (tag == "") tag = attr(dhead, "type")
       emit_block(bn, cls, "dev", tag)
       continue
     }

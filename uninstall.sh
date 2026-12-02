@@ -1,6 +1,6 @@
 #!/system/bin/sh
 # ==============================================================================
-# HiFi SRC Bypass   v2.0.2   uninstall.sh
+# HiFi SRC Bypass   v2.0.3   uninstall.sh
 #
 # Executed by Magisk / KernelSU / APatch right before the module directory is
 # deleted.  Goal: leave the device byte-identical to a stock one.
@@ -56,9 +56,16 @@ else
     /vendor/etc/audio/audio_policy_configuration.xml \
     /vendor/etc/audio_policy_configuration.xml \
     /vendor/etc/audio/usb_audio_policy_configuration.xml \
+    /vendor/etc/usb_audio_policy_configuration.xml \
     /odm/etc/audio/usb_audio_policy_configuration.xml \
     /system/vendor/etc/audio/audio_policy_configuration.xml \
-    /system/vendor/etc/audio/audio_policy_configuration.xml
+    /system/vendor/etc/audio_policy_configuration.xml \
+    /vendor/etc/a2dp_audio_policy_configuration.xml \
+    /vendor/etc/bluetooth_qti_audio_policy_configuration.xml \
+    /vendor/etc/audio_policy_volumes.xml \
+    /vendor/etc/default_volume_tables.xml \
+    /odm/etc/audio/audio_policy_volumes.xml \
+    /odm/etc/audio/default_volume_tables.xml
   do
     [ -e "$f" ] && LIVE_LIST="$LIVE_LIST $f"
   done
@@ -122,6 +129,31 @@ for live in $LIVE_LIST; do
     fi
   else
     say "WARNING: patch present and no archive available -- one reboot recovers"
+  fi
+done
+
+# ------------------------------------- 3b. clear persistent properties & daemons
+# `persist.vendor.audio_hal.dsp_bit_width_enforce_mode` lives in /data/property
+# and survives module deletion AND reboots.  Leaving it behind breaks Bluetooth
+# LE Audio (LC3) low-latency game audio on Honor MagicOS / Qualcomm HALs even
+# after uninstall.  Delete it via resetprop -p --delete (preferred) + setprop "".
+_DSP_PROP=persist.vendor.audio_hal.dsp_bit_width_enforce_mode
+if command -v resetprop >/dev/null 2>&1; then
+  resetprop -p --delete "$_DSP_PROP" 2>/dev/null \
+    || resetprop --delete "$_DSP_PROP" 2>/dev/null || true
+fi
+setprop "$_DSP_PROP" "" 2>/dev/null || true
+say "cleared persistent property: $_DSP_PROP"
+
+# Stop digital loudness helper if running, and unmount any ACF firmware override
+if [ -r "$STATE/dbboost.pid" ]; then
+  _dbp="$(cat "$STATE/dbboost.pid" 2>/dev/null)"
+  [ -n "$_dbp" ] && kill "$_dbp" 2>/dev/null || true
+fi
+for _acf in /odm/firmware/aw_cali.bin /vendor/firmware/aw_cali.bin \
+            /odm/firmware/aw882xx_acf.bin /vendor/firmware/aw882xx_acf.bin; do
+  if is_mounted "$_acf"; then
+    nsenter -t 1 -m -- umount "$_acf" 2>/dev/null || umount -l "$_acf" 2>/dev/null || true
   fi
 done
 

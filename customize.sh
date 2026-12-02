@@ -1,6 +1,6 @@
 #!/system/bin/sh
 # ==============================================================================
-# HiFi SRC Bypass - installer            v2.0.2
+# HiFi SRC Bypass - installer            v2.0.3
 # ------------------------------------------------------------------------------
 # Runs under Magisk / KernelSU / APatch.
 #
@@ -14,7 +14,7 @@
 # ==============================================================================
 
 ui_print "***************************************************"
-ui_print "  HiFi SRC Bypass  (universal)   v2.0.2"
+ui_print "  HiFi SRC Bypass  (universal)   v2.0.3"
 ui_print "  USB / wired dongle high-res passthrough"
 ui_print "***************************************************"
 
@@ -203,24 +203,58 @@ layer_of() {
 # IDENTICALLY with and without `find`, and it reports when it did NOT finish
 # (WALK_TRUNC), which is the piece that did not exist before.  An unfinished or
 # impossible scan is a hard failure below, never a silent pass.
-WALK_MAXDEPTH=8      # a pathological tree must not cost minutes
+# Depth 8 was too tight. A module that ships a busybox applet directory mounts
+# each applet as modules/<id>/busybox/<applet>, which is already 9 levels, and a
+# nested partition layout (system/product/app/<pkg>/lib/) reaches 10 without
+# being pathological at all. Measured on a real device: a module with 98 files
+# tripped the limit purely because of its busybox directory, and the install was
+# refused as "incomplete scan" even though nothing in it could conflict.
+WALK_MAXDEPTH=12     # still bounded, comfortably above real mount layouts
 WALK_LIMIT=4000      # ... and a 100k-file module must not either
-walk_reset() { WALK_FILES=""; WALK_COUNT=0; WALK_TRUNC=0; WALK_BASE=""; }
+
+# Subtrees that can NEVER land on the audio layer this module touches, so walking
+# them only costs time and risks a false "incomplete". Each entry is matched
+# against the top-level name inside the module. Kept deliberately short and
+# specific: a broad pattern here would create the blind spot the whole gate
+# exists to prevent.
+walk_pruned() {      # $1 = absolute directory path
+  case "$1" in
+    */busybox|*/busybox/*) return 0 ;;
+  esac
+  return 1
+}
+walk_reset() { WALK_FILES=""; WALK_COUNT=0; WALK_TRUNC=0; WALK_BASE=""; WALK_WHY=""; }
 
 walk_tree() {        # $1 = directory, $2 = depth.  Fills WALK_FILES (relative)
+  # POSIX sh has no locals, so every variable here is global. The depth MUST be
+  # saved and restored around the loop: without that, the recursion overwrites
+  # _wt_d and every sibling directory after a deep one inherits the deeper
+  # count, so the walk reports "depth exceeded" on a tree that is three levels
+  # deep. That is exactly what happened on a real module: max depth 4, reported
+  # as "over 12", install refused.
   _wt_dir="$1"
   _wt_d="${2:-0}"
-  if [ "$_wt_d" -gt "$WALK_MAXDEPTH" ]; then WALK_TRUNC=1; return 0; fi
+  if [ "$_wt_d" -gt "$WALK_MAXDEPTH" ]; then
+    WALK_TRUNC=1; WALK_WHY="depth>$_wt_d"; return 0
+  fi
   # both the plain and the dot glob, so a hidden subtree is not a blind spot
   for _wt_e in "$_wt_dir"/* "$_wt_dir"/.[!.]*; do
     [ -e "$_wt_e" ] || [ -L "$_wt_e" ] || continue
     if [ -d "$_wt_e" ]; then
+      # Prune before descending: a busybox applet directory holds hundreds of
+      # files that are all shell utilities, and none of them can be an audio
+      # policy, an audio HAL or an audio effect library.
+      if walk_pruned "$_wt_e"; then continue; fi
+      _wt_saved="$_wt_d"
       walk_tree "$_wt_e" $((_wt_d + 1))
+      _wt_d="$_wt_saved"
       [ "$WALK_TRUNC" = 1 ] && return 0
       continue
     fi
     WALK_COUNT=$((WALK_COUNT + 1))
-    if [ "$WALK_COUNT" -gt "$WALK_LIMIT" ]; then WALK_TRUNC=1; return 0; fi
+    if [ "$WALK_COUNT" -gt "$WALK_LIMIT" ]; then
+      WALK_TRUNC=1; WALK_WHY="files>$WALK_LIMIT"; return 0
+    fi
     case "$_wt_e" in
       "$WALK_BASE"/*)
         WALK_FILES="$WALK_FILES${_wt_e#"$WALK_BASE"/}
@@ -310,7 +344,14 @@ scan_root() {
     WALK_BASE="$_m"
     walk_tree "$_m" 0
     if [ "$WALK_TRUNC" = 1 ]; then
-      SCAN_INCOMPLETE="$SCAN_INCOMPLETE $_id(截断于 $WALK_MAXDEPTH 层 / $WALK_LIMIT 文件)"
+      # Report which limit was hit. The old wording always printed both, so a
+      # module that only exceeded the depth bound read as if it had thousands of
+      # files, and the user had no way to tell whether to worry.
+      case "$WALK_WHY" in
+        depth*) SCAN_INCOMPLETE="$SCAN_INCOMPLETE $_id(目录层级超过 ${WALK_MAXDEPTH} 层)" ;;
+        files*) SCAN_INCOMPLETE="$SCAN_INCOMPLETE $_id(文件数超过 ${WALK_LIMIT})" ;;
+        *)      SCAN_INCOMPLETE="$SCAN_INCOMPLETE $_id(扫描未完成)" ;;
+      esac
     fi
     # read the walk result line by line instead of word-splitting it: a module
     # path may legally contain a space, and `for _f in $_files` would shred it.
@@ -515,6 +556,8 @@ if command -v set_perm >/dev/null 2>&1; then
   set_perm "$MODPATH/uninstall.sh"    0 0 0755
   set_perm_recursive "$MODPATH/webroot" 0 0 0755 0644
   set_perm_recursive "$MODPATH/payload" 0 0 0755 0644
+  [ -d "$MODPATH/lib" ]  && set_perm_recursive "$MODPATH/lib"  0 0 0755 0644
+  [ -d "$MODPATH/lang" ] && set_perm_recursive "$MODPATH/lang" 0 0 0755 0644
 else
   chmod 0755 "$MODPATH/bin/hifi" "$MODPATH/bin/probe192.sh" \
              "$MODPATH/payload/patch_hal.sh" \
@@ -524,7 +567,7 @@ else
   # after which the WebUI's own assets (webroot/bg) cannot be opened at all --
   # the module installs and then serves a page with no background.  Directories
   # get 0755, files get 0644, decided per entry rather than by a glob.
-  for _d in "$MODPATH/payload" "$MODPATH/webroot"; do
+  for _d in "$MODPATH/payload" "$MODPATH/webroot" "$MODPATH/lib" "$MODPATH/lang"; do
     [ -d "$_d" ] || continue
     chmod 0755 "$_d" 2>/dev/null
     for _e in "$_d"/*; do

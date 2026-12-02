@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # ==============================================================================
 # Action button (Magisk / KernelSU / APatch)
-# module version: v2.0.2
+# module version: v2.0.3
 #
 #   not applied  ->  apply the patch
 #   applied      ->  ONE-TAP RESTORE, back to the factory audio policy
